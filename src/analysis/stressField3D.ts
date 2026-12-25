@@ -4,6 +4,7 @@ import {
   PressureAnalysisResult,
   PressureStation,
 } from "./pressureAnalysisEngine";
+import { getWoodStructuralRecord } from "../materials/woodStructuralDataset";
 
 export type StressMetricMode = "von_mises" | "signed_bending" | "safety_factor";
 export type StressColorRamp = "turbo" | "thermal" | "signed";
@@ -36,19 +37,11 @@ export const DEFAULT_STRESS_CONFIG: StressSimulationConfig = {
 };
 
 /**
- * Young's Modulus of Elasticity (E in GPa = kN/mm^2) for common utensil hardwoods.
+ * Young's Modulus lookup delegating to WOOD_STRUCTURAL_DATASET (GPa).
  */
-export const WOOD_YOUNGS_GPA: Record<string, number> = {
-  wood_walnut: 11.6,
-  wood_maple: 12.6,
-  wood_cherry: 10.3,
-  wood_olive: 13.8,
-  wood_ash: 12.0,
-  wood_oak: 12.1,
-  wood_ebony: 16.5,
-  wood_beech: 11.9,
-  technical: 11.8,
-};
+export function getSpeciesYoungsGpa(woodId?: string): number {
+  return getWoodStructuralRecord(woodId).moeLongGpa;
+}
 
 export interface StressStationExtended extends PressureStation {
   u: number;
@@ -187,7 +180,7 @@ export function computeStressSimulation(
   });
 
   const finishKey = design.displaySettings.renderStyle || "wood_walnut";
-  const youngsGpa = WOOD_YOUNGS_GPA[finishKey] ?? 11.6;
+  const youngsGpa = getSpeciesYoungsGpa(finishKey);
   const E_mpa = youngsGpa * 1000; // N/mm^2
   const L = Math.max(10, design.parameters.overallLength || 220);
 

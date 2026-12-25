@@ -23,7 +23,11 @@ import {
   createPatternVisualizationGroup,
   getPatternPalette,
 } from "../../geometry/patternMeshBuilder";
-import { createHyperWhiteShellMaterial } from "../../shaders/hyperWhiteShaders";
+import {
+  createAcrylicGhostOverlayMaterial,
+  createHyperWhiteShellMaterial,
+  updateOpticalMaterialUniforms,
+} from "../../shaders/hyperWhiteShaders";
 import { createGhostedCutter3DGroup } from "../../geometry/spoonConcavity";
 import {
   createContactShadowTexture,
@@ -54,6 +58,14 @@ import {
 } from "../../geometry/stressHeatmap3D";
 import { SectionBendingAnalyticsHUD } from "../common/SectionBendingAnalyticsHUD";
 import {
+  buildProgressiveCncPath3D,
+  CncCalculatorInput,
+  computeCncMachining,
+  DEFAULT_CNC_CALC_INPUT,
+} from "../../analysis/cncMachiningCalculator";
+import { StructuralWoodId } from "../../materials/woodStructuralDataset";
+import { CncWoodcraftHUD } from "../common/CncWoodcraftHUD";
+import {
   Move,
   Scissors,
   SlidersHorizontal,
@@ -76,8 +88,9 @@ interface ThreeDStudioViewportProps {
 }
 
 type SurfaceReviewMode =
-  | "hyper_white"
   | "frosted_quartz"
+  | "terracotta_ghost"
+  | "hyper_white"
   | "xray_scan"
   | "pbr"
   | "titanium"
@@ -96,6 +109,7 @@ function resolveIsLightStage(
   return (
     reviewMode === "hyper_white" ||
     reviewMode === "frosted_quartz" ||
+    reviewMode === "terracotta_ghost" ||
     reviewMode === "clay" ||
     reviewMode === "stress"
   );
@@ -106,10 +120,12 @@ function getStageBgHex(
   isLightStage: boolean
 ): string {
   if (isLightStage) {
-    if (reviewMode === "frosted_quartz") return "#EAF1F7";
+    if (reviewMode === "terracotta_ghost") return "#E6DFDA";
+    if (reviewMode === "frosted_quartz") return "#ECE8E4";
     return "#F3F6FA";
   }
   if (reviewMode === "xray_scan") return "#050A14";
+  if (reviewMode === "terracotta_ghost" || reviewMode === "frosted_quartz") return "#171311";
   return "#070D16";
 }
 
@@ -167,7 +183,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [sceneReadyTick, setSceneReadyTick] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("hyper_white");
+  const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("frosted_quartz");
+  const [surfaceOpacity, setSurfaceOpacity] = useState<number>(0.62);
+  const [ghostDepth, setGhostDepth] = useState<number>(0.68);
   const [backdropMode, setBackdropMode] = useState<StageBackdropMode>("auto");
   const [sculptTool, setSculptTool] = useState<SculptToolMode>("orbit");
   const [showPatterns, setShowPatterns] = useState(true);
@@ -175,9 +193,20 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [showPoints, setShowPoints] = useState(false);
   const [showCutter, setShowCutter] = useState(false);
   const [dockOpen, setDockOpen] = useState(false);
-  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes">("patterns");
+  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes">("render");
   const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
   const [stressConfig, setStressConfig] = useState<StressSimulationConfig>(DEFAULT_STRESS_CONFIG);
+
+  const opticalMatsRef = useRef<THREE.ShaderMaterial[]>([]);
+  const acrylicShellMatsRef = useRef<{
+    backMat?: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
+    frontMat?: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
+    rimMat?: THREE.LineBasicMaterial;
+  }>({});
+  const surfaceOpacityRef = useRef(surfaceOpacity);
+  const ghostDepthRef = useRef(ghostDepth);
+  surfaceOpacityRef.current = surfaceOpacity;
+  ghostDepthRef.current = ghostDepth;
 
   const updateStress = useCallback((patch: Partial<StressSimulationConfig>) => {
     setStressConfig((prev) => ({ ...prev, ...patch }));
@@ -188,8 +217,38 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     return computeStressSimulation(design, stressConfig);
   }, [reviewMode, design, stressConfig]);
 
+  const [showCncPanel, setShowCncPanel] = useState(false);
+  const [cncInput, setCncInput] = useState<CncCalculatorInput>(() => {
+    const r = design.displaySettings.renderStyle;
+    const isWood = r && r !== "technical";
+    return {
+      ...DEFAULT_CNC_CALC_INPUT,
+      woodId: isWood ? (r as StructuralWoodId) : DEFAULT_CNC_CALC_INPUT.woodId,
+    };
+  });
+
+  const updateCnc = useCallback((patch: Partial<CncCalculatorInput>) => {
+    setCncInput((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  useEffect(() => {
+    const r = design.displaySettings.renderStyle;
+    if (r && r !== "technical") {
+      setCncInput((prev) =>
+        prev.woodId === r ? prev : { ...prev, woodId: r as StructuralWoodId }
+      );
+    }
+  }, [design.displaySettings.renderStyle]);
+
+  const cncResult = useMemo(
+    () => computeCncMachining(cncInput, design.parameters),
+    [cncInput, design.parameters]
+  );
+
   const isLightStage = resolveIsLightStage(reviewMode, backdropMode);
   const isXrayMode = reviewMode === "xray_scan";
+  const isWarmMineral = reviewMode === "frosted_quartz" || reviewMode === "terracotta_ghost";
+  const isAcrylicTransparent = surfaceOpacity < 0.99;
   const stageBgHex = getStageBgHex(reviewMode, isLightStage);
 
   // Publish stage polarity so floating ActionHistoryTreeHUD matches transparently
@@ -637,35 +696,51 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
     if (stageMatRef.current) {
       stageMatRef.current.map = isLightStage ? stageTex.lightStage : stageTex.darkStage;
-      stageMatRef.current.opacity = isLightStage ? 0.96 : 0.92;
+      stageMatRef.current.color.setHex(
+        isLightStage && isWarmMineral ? 0xf2eae4 : 0xffffff
+      );
+      stageMatRef.current.opacity = isLightStage ? 0.92 : 0.92;
       stageMatRef.current.needsUpdate = true;
     }
     if (shadowMatRef.current) {
       shadowMatRef.current.map = isLightStage ? stageTex.lightShadow : stageTex.darkShadow;
-      shadowMatRef.current.opacity = isLightStage ? 0.88 : 0.84;
+      shadowMatRef.current.color.setHex(
+        isLightStage && isWarmMineral ? 0x9b7e72 : 0xffffff
+      );
+      shadowMatRef.current.opacity = isLightStage ? (isWarmMineral ? 0.72 : 0.88) : 0.84;
       shadowMatRef.current.needsUpdate = true;
     }
 
     if (hemiLightRef.current) {
-      hemiLightRef.current.color.setHex(isLightStage ? 0xffffff : 0xe0f2fe);
-      hemiLightRef.current.groundColor.setHex(isLightStage ? 0xcbd5e1 : 0x1e293b);
+      hemiLightRef.current.color.setHex(
+        isLightStage ? (isWarmMineral ? 0xfaf5f0 : 0xffffff) : 0xe0f2fe
+      );
+      hemiLightRef.current.groundColor.setHex(
+        isLightStage ? (isWarmMineral ? 0xbaa89f : 0xcbd5e1) : isWarmMineral ? 0x3b2d28 : 0x1e293b
+      );
       hemiLightRef.current.intensity = isLightStage ? 1.38 : 0.95;
     }
     if (keyLightRef.current) {
-      keyLightRef.current.color.setHex(isLightStage ? 0xffffff : 0xfff5e4);
-      keyLightRef.current.intensity = isLightStage ? 2.0 : 2.25;
+      keyLightRef.current.color.setHex(
+        isLightStage ? (isWarmMineral ? 0xfff8f2 : 0xffffff) : 0xfff5e4
+      );
+      keyLightRef.current.intensity = isLightStage ? 1.95 : 2.25;
     }
     if (fillLightRef.current) {
-      fillLightRef.current.color.setHex(isLightStage ? 0xe0f2fe : 0x93c5fd);
-      fillLightRef.current.intensity = isLightStage ? 0.88 : 0.65;
+      fillLightRef.current.color.setHex(
+        isLightStage ? (isWarmMineral ? 0xe6d7ce : 0xe0f2fe) : 0x93c5fd
+      );
+      fillLightRef.current.intensity = isLightStage ? 0.85 : 0.65;
     }
     if (rimLightRef.current) {
-      rimLightRef.current.color.setHex(isLightStage ? 0x38bdf8 : 0x22d3ee);
-      rimLightRef.current.intensity = isLightStage ? 1.15 : 0.9;
+      rimLightRef.current.color.setHex(
+        isWarmMineral ? 0xc89a87 : isLightStage ? 0x38bdf8 : 0x22d3ee
+      );
+      rimLightRef.current.intensity = isLightStage ? 1.05 : 0.9;
     }
 
     requestRender();
-  }, [sceneReadyTick, isLightStage, stageBgHex, requestRender]);
+  }, [sceneReadyTick, isLightStage, isWarmMineral, stageBgHex, requestRender]);
 
   // 3. Rebuild Spoon Mesh, Transparent Optical Shells, Enhanced 3D Patterns, Planes & Nodes
   useEffect(() => {
@@ -689,11 +764,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     materialsToDispose.forEach((m) => m.dispose());
     cpMeshesRef.current = [];
     planeMeshesRef.current = [];
+    opticalMatsRef.current = [];
+    acrylicShellMatsRef.current = {};
 
     const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry);
     const activeFinish = design.displaySettings.renderStyle || "wood_walnut";
     const palette = WOOD_FINISH_PALETTE[activeFinish] || WOOD_FINISH_PALETTE.wood_walnut;
-    const patPalette = getPatternPalette(isLightStage, isXrayMode);
+    const patPalette = getPatternPalette(isLightStage, isXrayMode, isWarmMineral);
+    const curOpacity = surfaceOpacityRef.current;
+    const curDepth = ghostDepthRef.current;
 
     let framingMesh: THREE.Mesh;
 
@@ -726,11 +805,13 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     } else if (
       reviewMode === "hyper_white" ||
       reviewMode === "frosted_quartz" ||
+      reviewMode === "terracotta_ghost" ||
       reviewMode === "xray_scan"
     ) {
-      // Dual-pass optical shell: subtle back wall (renderOrder 1) + crisp Fresnel front shell (renderOrder 2)
-      const backMat = createHyperWhiteShellMaterial(reviewMode, "back");
-      const frontMat = createHyperWhiteShellMaterial(reviewMode, "front");
+      // Dual-pass optical shell: soft back interior (renderOrder 1) + Fresnel depth front shell (renderOrder 2)
+      const backMat = createHyperWhiteShellMaterial(reviewMode, "back", curOpacity, curDepth);
+      const frontMat = createHyperWhiteShellMaterial(reviewMode, "front", curOpacity, curDepth);
+      opticalMatsRef.current.push(backMat, frontMat);
 
       const backMesh = new THREE.Mesh(meshData.geometry, backMat);
       backMesh.name = "spoon_body_back";
@@ -745,63 +826,141 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       framingMesh = frontMesh;
     } else {
       let material: THREE.Material;
+      let backAcrylicMat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial | undefined;
+      const supportsAcrylic =
+        reviewMode === "pbr" || reviewMode === "titanium" || reviewMode === "clay";
+
       if (reviewMode === "wire") {
         material = new THREE.MeshBasicMaterial({
           color: isLightStage ? 0x0f172a : 0x22d3ee,
           wireframe: true,
         });
       } else if (reviewMode === "titanium") {
-        material = new THREE.MeshPhysicalMaterial({
+        const frontMat = new THREE.MeshPhysicalMaterial({
           color: 0xe2e8f0,
-          metalness: 0.94,
-          roughness: 0.19,
-          clearcoat: 0.45,
+          metalness: isAcrylicTransparent ? 0.65 : 0.94,
+          roughness: isAcrylicTransparent ? 0.24 : 0.19,
+          clearcoat: isAcrylicTransparent ? 0.85 : 0.45,
           clearcoatRoughness: 0.14,
+          transparent: isAcrylicTransparent,
+          opacity: isAcrylicTransparent ? curOpacity : 1,
+          depthWrite: !isAcrylicTransparent || curOpacity >= 0.88,
         });
+        if (isAcrylicTransparent) {
+          backAcrylicMat = frontMat.clone();
+          backAcrylicMat.side = THREE.BackSide;
+          backAcrylicMat.depthWrite = false;
+          backAcrylicMat.opacity = curOpacity * 0.24;
+          acrylicShellMatsRef.current.frontMat = frontMat;
+          acrylicShellMatsRef.current.backMat = backAcrylicMat;
+        }
+        material = frontMat;
       } else if (reviewMode === "clay") {
-        material = new THREE.MeshStandardMaterial({
-          color: 0xf1f5f9,
+        const frontMat = new THREE.MeshPhysicalMaterial({
+          color: isWarmMineral ? 0xd9cfc9 : 0xe8e2dd,
           metalness: 0.02,
-          roughness: 0.62,
+          roughness: isAcrylicTransparent ? 0.34 : 0.62,
+          clearcoat: isAcrylicTransparent ? 0.68 : 0.08,
+          clearcoatRoughness: 0.28,
+          transparent: isAcrylicTransparent,
+          opacity: isAcrylicTransparent ? curOpacity : 1,
+          depthWrite: !isAcrylicTransparent || curOpacity >= 0.88,
         });
+        if (isAcrylicTransparent) {
+          backAcrylicMat = frontMat.clone();
+          backAcrylicMat.side = THREE.BackSide;
+          backAcrylicMat.depthWrite = false;
+          backAcrylicMat.opacity = curOpacity * 0.26;
+          acrylicShellMatsRef.current.frontMat = frontMat;
+          acrylicShellMatsRef.current.backMat = backAcrylicMat;
+        }
+        material = frontMat;
       } else {
         let woodTex = woodTexCacheRef.current.get(activeFinish);
         if (!woodTex) {
           woodTex = createProceduralWoodTextures(activeFinish);
           woodTexCacheRef.current.set(activeFinish, woodTex);
         }
-        material = new THREE.MeshPhysicalMaterial({
+        const frontMat = new THREE.MeshPhysicalMaterial({
           map: woodTex.map,
           bumpMap: woodTex.bumpMap,
-          bumpScale: 0.38,
+          bumpScale: isAcrylicTransparent ? 0.26 : 0.38,
           roughnessMap: woodTex.roughnessMap,
           color: new THREE.Color(0xffffff).lerp(new THREE.Color(palette.diffuse), 0.16),
           metalness: 0.04,
-          roughness: 0.86,
-          clearcoat: woodTex.clearcoat,
-          clearcoatRoughness: 0.34,
+          roughness: isAcrylicTransparent ? 0.56 : 0.86,
+          clearcoat: isAcrylicTransparent ? Math.max(0.76, woodTex.clearcoat) : woodTex.clearcoat,
+          clearcoatRoughness: isAcrylicTransparent ? 0.18 : 0.34,
+          transparent: isAcrylicTransparent,
+          opacity: isAcrylicTransparent ? curOpacity : 1,
+          depthWrite: !isAcrylicTransparent || curOpacity >= 0.88,
         });
+        if (isAcrylicTransparent) {
+          backAcrylicMat = frontMat.clone();
+          backAcrylicMat.side = THREE.BackSide;
+          backAcrylicMat.depthWrite = false;
+          backAcrylicMat.opacity = curOpacity * 0.28;
+          acrylicShellMatsRef.current.frontMat = frontMat;
+          acrylicShellMatsRef.current.backMat = backAcrylicMat;
+        }
+        material = frontMat;
+      }
+
+      if (supportsAcrylic && backAcrylicMat) {
+        const backMesh = new THREE.Mesh(meshData.geometry, backAcrylicMat);
+        backMesh.name = "spoon_body_acrylic_back";
+        backMesh.renderOrder = 1;
+        group.add(backMesh);
       }
 
       const spoonMesh = new THREE.Mesh(meshData.geometry, material);
       spoonMesh.name = "spoon_body";
+      spoonMesh.renderOrder = supportsAcrylic && isAcrylicTransparent ? 2 : 0;
       group.add(spoonMesh);
+
+      if (supportsAcrylic && isAcrylicTransparent) {
+        const ghostMat = createAcrylicGhostOverlayMaterial(
+          curOpacity,
+          curDepth,
+          reviewMode === "pbr" || reviewMode === "clay"
+        );
+        opticalMatsRef.current.push(ghostMat);
+        const ghostMesh = new THREE.Mesh(meshData.geometry, ghostMat);
+        ghostMesh.name = "spoon_body_acrylic_overlay";
+        ghostMesh.renderOrder = 3;
+        group.add(ghostMesh);
+      }
+
       framingMesh = spoonMesh;
     }
 
-    // Crisp optical rim silhouette trace for transparent styles
+    // Crisp optical rim silhouette trace for ethereal crystal, terracotta ghost & transparent styles
     if (
       patternResult?.contour3D?.length &&
-      (reviewMode === "hyper_white" || reviewMode === "frosted_quartz" || reviewMode === "xray_scan")
+      (reviewMode === "hyper_white" ||
+        reviewMode === "frosted_quartz" ||
+        reviewMode === "terracotta_ghost" ||
+        reviewMode === "xray_scan" ||
+        ((reviewMode === "pbr" || reviewMode === "clay" || reviewMode === "titanium") &&
+          isAcrylicTransparent))
     ) {
       const rimVecs = patternResult.contour3D.map((p) => new THREE.Vector3(p.x, p.y, p.z));
       rimVecs.push(rimVecs[0].clone());
       const rimGeo = new THREE.BufferGeometry().setFromPoints(rimVecs);
+      const baseRimOpacity =
+        reviewMode === "xray_scan"
+          ? 0.45
+          : isWarmMineral
+          ? 0.28
+          : reviewMode === "hyper_white"
+          ? 0.22
+          : 0.16 * (1 - curOpacity * 0.5);
       const rimMat = new THREE.LineBasicMaterial({
-        color: isLightStage ? 0x0f172a : 0xf8fafc,
+        color: isWarmMineral ? 0x6b4b3f : isLightStage ? 0x0f172a : 0xf8fafc,
         transparent: true,
-        opacity: reviewMode === "xray_scan" ? 0.45 : 0.24,
+        opacity: baseRimOpacity * Math.max(0.38, Math.sqrt(curOpacity)),
       });
+      acrylicShellMatsRef.current.rimMat = rimMat;
       const rimLine = new THREE.Line(rimGeo, rimMat);
       rimLine.renderOrder = 4;
       group.add(rimLine);
@@ -827,6 +986,53 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       group.add(
         createCncStockBlockGroup(patternResult, effectivePatternCfg, patPalette, tmpCenter.y)
       );
+    }
+
+    // Optional 3-Axis Progressive CNC Machining Toolpath (Rough / Semi / Finish)
+    if (cncInput.showProgressivePath) {
+      const pathLayers = buildProgressiveCncPath3D(
+        design.parameters,
+        design.topGeometry,
+        cncInput.stepoverPct,
+        meshData.midX
+      );
+      const cncGroup = new THREE.Group();
+      cncGroup.name = "cnc_progressive_path";
+
+      const addPathLayer = (
+        coords: number[],
+        colorHex: number,
+        opacity: number,
+        order: number
+      ) => {
+        if (coords.length < 6) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(coords, 3));
+        const mat = new THREE.LineBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+        });
+        const lines = new THREE.LineSegments(geo, mat);
+        lines.renderOrder = order;
+        cncGroup.add(lines);
+      };
+
+      addPathLayer(pathLayers.roughLines, 0xf59e0b, isLightStage ? 0.42 : 0.36, 5);
+      addPathLayer(
+        pathLayers.semiLines,
+        isLightStage ? 0x0284c7 : 0x38bdf8,
+        isLightStage ? 0.52 : 0.48,
+        6
+      );
+      addPathLayer(
+        pathLayers.finishLines,
+        isLightStage ? 0x0f172a : 0xf8fafc,
+        isLightStage ? 0.78 : 0.74,
+        7
+      );
+      group.add(cncGroup);
     }
 
     // Translucent Subdividing Planes (Cut / Trim / Pull / Push)
@@ -969,6 +1175,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     reviewMode,
     isLightStage,
     isXrayMode,
+    isWarmMineral,
+    isAcrylicTransparent,
     patternResult,
     effectivePatternCfg,
     patternCfg.enabled,
@@ -983,9 +1191,39 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     sculptTool,
     stressSim,
     stressConfig,
+    cncInput.showProgressivePath,
+    cncInput.stepoverPct,
     playIntroAnimation,
     requestRender,
   ]);
+
+  // 4. Live 60fps Opacity & Ethereal Depth Uniform Sync (zero geometry rebuild)
+  useEffect(() => {
+    for (const mat of opticalMatsRef.current) {
+      updateOpticalMaterialUniforms(mat, surfaceOpacity, ghostDepth);
+    }
+    const { frontMat, backMat, rimMat } = acrylicShellMatsRef.current;
+    if (frontMat) {
+      frontMat.opacity = surfaceOpacity;
+      frontMat.depthWrite = surfaceOpacity >= 0.88;
+      frontMat.needsUpdate = false;
+    }
+    if (backMat) {
+      backMat.opacity = surfaceOpacity * (reviewMode === "pbr" ? 0.28 : 0.24);
+    }
+    if (rimMat) {
+      const base =
+        reviewMode === "xray_scan"
+          ? 0.45
+          : isWarmMineral
+          ? 0.28
+          : reviewMode === "hyper_white"
+          ? 0.22
+          : 0.16 * (1 - surfaceOpacity * 0.5);
+      rimMat.opacity = base * Math.max(0.38, Math.sqrt(surfaceOpacity));
+    }
+    requestRender();
+  }, [surfaceOpacity, ghostDepth, reviewMode, isWarmMineral, requestRender]);
 
   const setCameraPreset = (preset: "iso" | "top" | "side" | "front") => {
     stopIntroAnimation();
@@ -1105,12 +1343,24 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             active: reviewMode === "stress",
             toggle: () => {
               if (reviewMode === "stress") {
-                setReviewMode("hyper_white");
+                setReviewMode("frosted_quartz");
               } else {
+                setShowCncPanel(false);
                 setReviewMode("stress");
                 updateStress({ showAnalyticsPanel: true });
                 setDockTab("stress");
               }
+            },
+          },
+          {
+            label: "CNC",
+            active: showCncPanel || cncInput.showProgressivePath,
+            toggle: () => {
+              setShowCncPanel((prev) => {
+                const next = !prev;
+                if (next) updateStress({ showAnalyticsPanel: false });
+                return next;
+              });
             },
           },
           { label: "Vectors", active: showPatterns, toggle: () => setShowPatterns((v) => !v) },
@@ -1182,11 +1432,31 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             })}
           </div>
 
-          <div className={`flex items-center gap-2 text-[10px] shrink-0 ${hudMuted}`}>
-            <span className="hidden sm:inline tabular-nums">
-              {design.parameters.overallLength}×{design.parameters.bowlWidth}×
-              {design.parameters.bowlDepth} mm
-            </span>
+          <div className={`flex items-center gap-2.5 text-[10px] shrink-0 ${hudMuted}`}>
+            <label
+              className="hidden sm:flex items-center gap-1.5"
+              title="Adjust acrylic & ghost transparency"
+            >
+              <span className="uppercase tracking-wider text-[9px] font-bold">Opacity</span>
+              <input
+                type="range"
+                min="0.08"
+                max="1"
+                step="0.02"
+                value={surfaceOpacity}
+                onChange={(e) => setSurfaceOpacity(parseFloat(e.target.value))}
+                className={`w-16 h-1 cursor-pointer ${
+                  isWarmMineral
+                    ? "accent-[#8a5f52]"
+                    : isLightStage
+                    ? "accent-slate-900"
+                    : "accent-white"
+                }`}
+              />
+              <span className="tabular-nums font-bold w-7 text-right">
+                {Math.round(surfaceOpacity * 100)}%
+              </span>
+            </label>
             <button
               onClick={() => setDockOpen((v) => !v)}
               className={`p-1 rounded transition-colors ${hudBtnInactive}`}
@@ -1462,10 +1732,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
+                        { id: "frosted_quartz", label: "Crystal Frosted" },
+                        { id: "terracotta_ghost", label: "Terracotta Ghost" },
                         { id: "hyper_white", label: "Hyper White" },
-                        { id: "frosted_quartz", label: "Frosted Quartz" },
+                        { id: "pbr", label: "Acrylic Wood" },
                         { id: "xray_scan", label: "X-Ray Scan" },
-                        { id: "pbr", label: "Wood PBR" },
                         { id: "titanium", label: "Titanium" },
                         { id: "clay", label: "Clay" },
                         { id: "stress", label: "Strain Field" },
@@ -1492,7 +1763,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                     {(
                       [
                         { id: "auto", label: "Auto" },
-                        { id: "hyper_white", label: "White" },
+                        { id: "hyper_white", label: "Light" },
                         { id: "void", label: "Dark" },
                       ] as Array<{ id: StageBackdropMode; label: string }>
                     ).map((b) => (
@@ -1506,6 +1777,82 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                         {b.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* Ethereal Acrylic Opacity & Depth Shading Controls */}
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-3 pt-2 border-t ${hudDivider}`}
+                >
+                  <div className="flex flex-wrap items-center gap-4 flex-1 min-w-[240px]">
+                    <label className="space-y-0.5 flex-1 min-w-[130px] max-w-[220px]">
+                      <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                        <span className="uppercase tracking-wider font-bold">
+                          Acrylic Opacity
+                        </span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(surfaceOpacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.08"
+                        max="1"
+                        step="0.01"
+                        value={surfaceOpacity}
+                        onChange={(e) => setSurfaceOpacity(parseFloat(e.target.value))}
+                        className={`w-full cursor-pointer ${
+                          isWarmMineral ? "accent-[#8a5f52]" : hudAccentRange
+                        }`}
+                      />
+                    </label>
+                    <label className="space-y-0.5 flex-1 min-w-[130px] max-w-[220px]">
+                      <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                        <span className="uppercase tracking-wider font-bold">
+                          Ghost Depth
+                        </span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(ghostDepth * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.02"
+                        value={ghostDepth}
+                        onChange={(e) => setGhostDepth(parseFloat(e.target.value))}
+                        className={`w-full cursor-pointer ${
+                          isWarmMineral ? "accent-[#8a5f52]" : hudAccentRange
+                        }`}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Quick Ethereal Presets */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { label: "Ghost", val: 0.24 },
+                        { label: "Ethereal", val: 0.46 },
+                        { label: "Frosted", val: 0.62 },
+                        { label: "Acrylic", val: 0.8 },
+                        { label: "Solid", val: 1.0 },
+                      ] as const
+                    ).map((preset) => {
+                      const active = Math.abs(surfaceOpacity - preset.val) < 0.03;
+                      return (
+                        <button
+                          key={preset.label}
+                          onClick={() => setSurfaceOpacity(preset.val)}
+                          className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase transition-colors ${
+                            active ? hudChipOn : hudChipOff
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1538,6 +1885,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                         </button>
                       );
                     })}
+                    {isAcrylicTransparent && (
+                      <span className={`ml-auto text-[9.5px] uppercase tracking-wider ${hudMuted}`}>
+                        Acrylic encasing · {Math.round(surfaceOpacity * 100)}%
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -1874,6 +2226,22 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           isLightStage={isLightStage}
           onChangeSectionT={(t) => updateStress({ sectionT: t })}
           onClose={() => updateStress({ showAnalyticsPanel: false })}
+        />
+      )}
+
+      {/* Garage-to-Industrial 3-Axis CNC Chipload Calculator & Wood Structural Dataset HUD */}
+      {showCncPanel && (
+        <CncWoodcraftHUD
+          input={cncInput}
+          result={cncResult}
+          isLightStage={isLightStage}
+          onChange={updateCnc}
+          onSelectWoodFinish={(id: StructuralWoodId) => {
+            if (onSelectRenderStyle && id !== "wood_beech" && id !== "wood_ebony") {
+              onSelectRenderStyle(id as WoodFinish);
+            }
+          }}
+          onClose={() => setShowCncPanel(false)}
         />
       )}
     </div>

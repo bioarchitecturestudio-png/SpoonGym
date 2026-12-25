@@ -16,7 +16,22 @@ export interface PatternPalette {
  * Curated color pairings so carved vectors stay ultra-legible across
  * Hyper White Transparent, Frosted Quartz, X-Ray, and Dark Wood PBR stages.
  */
-export function getPatternPalette(isLightStage: boolean, isXray: boolean): PatternPalette {
+export function getPatternPalette(
+  isLightStage: boolean,
+  isXray: boolean,
+  isWarmTerracotta = false
+): PatternPalette {
+  if (isWarmTerracotta && isLightStage) {
+    return {
+      parallel: 0x3b312d, // Warm architectural charcoal-umber ink
+      growth: 0x9b5b47,   // Muted mineral terracotta
+      iso: 0x7d6e67,      // Soft stone-taupe contour
+      backFace: 0xb78e7e, // Ethereal blush-terracotta submerged line
+      stockWire: 0x7d6f69,
+      pinRing: 0xa4624c,
+      isLightStage: true,
+    };
+  }
   if (isLightStage) {
     return {
       parallel: 0x0f172a, // Graphite architectural ink
