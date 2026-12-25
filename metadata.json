@@ -1,0 +1,6 @@
+{
+  "name": "Spoon Generator",
+  "description": "Generative utensil design, culinary ergonomics, and bioarchitectural fabrication studio powered by dedicated multi-agent AI companions and linked to bioarchitecturestudio.com.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

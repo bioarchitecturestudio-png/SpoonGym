@@ -1,0 +1,1881 @@
+import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import {
+  DesignState,
+  PatternVisualStyle,
+  SubdividingPlane,
+  SurfacePatternMode,
+  SurfacePatternZone,
+  WoodFinish,
+} from "../../types/design";
+import {
+  buildFastSculptSpoonMesh,
+  getDefaultSculptState,
+} from "../../geometry/sculptMeshEngine";
+import {
+  generateSurfacePatterns,
+  getDefaultSurfacePattern,
+} from "../../geometry/surfacePatternEngine";
+import {
+  createCncStockBlockGroup,
+  createPatternVisualizationGroup,
+  getPatternPalette,
+} from "../../geometry/patternMeshBuilder";
+import { createHyperWhiteShellMaterial } from "../../shaders/hyperWhiteShaders";
+import { createGhostedCutter3DGroup } from "../../geometry/spoonConcavity";
+import {
+  createContactShadowTexture,
+  createHyperWhiteStageTexture,
+  createProceduralWoodTextures,
+  createSoftLightShadowTexture,
+  createStudioStageTexture,
+  ProceduralWoodTextures,
+} from "../../geometry/studioMaterials";
+import { WOOD_FINISH_PALETTE } from "../../shaders/simpleStudioShader";
+import { useDesignStore } from "../../state/useDesignStore";
+import {
+  downloadCncDoubleSequenceDxf,
+  downloadCncDoubleSequenceSvg,
+} from "../../export/exportEngine";
+import {
+  computeStressSimulation,
+  DEFAULT_STRESS_CONFIG,
+  StressColorRamp,
+  StressLoadPos,
+  StressMetricMode,
+  StressSimulationConfig,
+} from "../../analysis/stressField3D";
+import {
+  applyStressHeatmapToGeometry,
+  createStressHeatmapMaterial,
+  createStressOverlays3DGroup,
+} from "../../geometry/stressHeatmap3D";
+import { SectionBendingAnalyticsHUD } from "../common/SectionBendingAnalyticsHUD";
+import {
+  Move,
+  Scissors,
+  SlidersHorizontal,
+  Dices,
+  Plus,
+  Trash2,
+  RotateCcw,
+  Eye,
+  FileDown,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Minimize2,
+  Activity,
+} from "lucide-react";
+
+interface ThreeDStudioViewportProps {
+  design: DesignState;
+  onSelectRenderStyle?: (style: WoodFinish) => void;
+}
+
+type SurfaceReviewMode =
+  | "hyper_white"
+  | "frosted_quartz"
+  | "xray_scan"
+  | "pbr"
+  | "titanium"
+  | "clay"
+  | "stress"
+  | "wire";
+type StageBackdropMode = "auto" | "hyper_white" | "void";
+type SculptToolMode = "orbit" | "pull" | "pinch";
+
+function resolveIsLightStage(
+  reviewMode: SurfaceReviewMode,
+  backdropMode: StageBackdropMode
+): boolean {
+  if (backdropMode === "hyper_white") return true;
+  if (backdropMode === "void") return false;
+  return (
+    reviewMode === "hyper_white" ||
+    reviewMode === "frosted_quartz" ||
+    reviewMode === "clay" ||
+    reviewMode === "stress"
+  );
+}
+
+function getStageBgHex(
+  reviewMode: SurfaceReviewMode,
+  isLightStage: boolean
+): string {
+  if (isLightStage) {
+    if (reviewMode === "frosted_quartz") return "#EAF1F7";
+    return "#F3F6FA";
+  }
+  if (reviewMode === "xray_scan") return "#050A14";
+  return "#070D16";
+}
+
+export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
+  design,
+  onSelectRenderStyle,
+}) => {
+  const {
+    updateSculptControlPoint,
+    updateSubdividingPlane,
+    addSubdividingPlane,
+    deleteSubdividingPlane,
+    updateSculptState,
+    resetSculptState,
+    updateSurfacePattern,
+    randomizePatternSeed,
+    setPdfModalOpen,
+  } = useDesignStore();
+
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const contentGroupRef = useRef<THREE.Group | null>(null);
+  const stageGroupRef = useRef<THREE.Group | null>(null);
+  const stageMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const shadowMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const stageTexturesRef = useRef<{
+    darkStage: THREE.CanvasTexture;
+    lightStage: THREE.CanvasTexture;
+    darkShadow: THREE.CanvasTexture;
+    lightShadow: THREE.CanvasTexture;
+  } | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const woodTexCacheRef = useRef<Map<string, ProceduralWoodTextures>>(new Map());
+  const heroFrameRef = useRef<{
+    center: THREE.Vector3;
+    distance: number;
+    minY: number;
+  }>({
+    center: new THREE.Vector3(0, 0, 0),
+    distance: 230,
+    minY: -22,
+  });
+  const introRafRef = useRef<number | null>(null);
+  const hasPlayedIntroRef = useRef(false);
+  const cpMeshesRef = useRef<THREE.Mesh[]>([]);
+  const planeMeshesRef = useRef<THREE.Group[]>([]);
+  const rafScheduledRef = useRef<number | null>(null);
+  const isSoftwareGlRef = useRef(false);
+  const [sceneReadyTick, setSceneReadyTick] = useState(0);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
+  const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("hyper_white");
+  const [backdropMode, setBackdropMode] = useState<StageBackdropMode>("auto");
+  const [sculptTool, setSculptTool] = useState<SculptToolMode>("orbit");
+  const [showPatterns, setShowPatterns] = useState(true);
+  const [showPlanes, setShowPlanes] = useState(false);
+  const [showPoints, setShowPoints] = useState(false);
+  const [showCutter, setShowCutter] = useState(false);
+  const [dockOpen, setDockOpen] = useState(false);
+  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes">("patterns");
+  const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
+  const [stressConfig, setStressConfig] = useState<StressSimulationConfig>(DEFAULT_STRESS_CONFIG);
+
+  const updateStress = useCallback((patch: Partial<StressSimulationConfig>) => {
+    setStressConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const stressSim = useMemo(() => {
+    if (reviewMode !== "stress") return null;
+    return computeStressSimulation(design, stressConfig);
+  }, [reviewMode, design, stressConfig]);
+
+  const isLightStage = resolveIsLightStage(reviewMode, backdropMode);
+  const isXrayMode = reviewMode === "xray_scan";
+  const stageBgHex = getStageBgHex(reviewMode, isLightStage);
+
+  // Publish stage polarity so floating ActionHistoryTreeHUD matches transparently
+  useEffect(() => {
+    const polarity = isLightStage ? "light" : "dark";
+    document.documentElement.dataset.studioPolarity = polarity;
+    window.dispatchEvent(new CustomEvent("studio-polarity-change", { detail: polarity }));
+  }, [isLightStage]);
+
+  // Refs for pointer handlers
+  const dragStateRef = useRef<{
+    active: boolean;
+    cpId: string | null;
+    startY: number;
+    startX: number;
+    origPullY: number;
+    origPinch: number;
+  }>({ active: false, cpId: null, startY: 0, startX: 0, origPullY: 0, origPinch: 0 });
+  const sculptToolRef = useRef<SculptToolMode>(sculptTool);
+  const designRef = useRef<DesignState>(design);
+  const isLightStageRef = useRef(isLightStage);
+  sculptToolRef.current = sculptTool;
+  designRef.current = design;
+  isLightStageRef.current = isLightStage;
+
+  const sculpt = design.parameters.sculptState || getDefaultSculptState();
+  const patternCfg = design.parameters.surfacePattern || getDefaultSurfacePattern(4072);
+  const activePlane: SubdividingPlane | undefined =
+    sculpt.planes.find((p) => p.id === sculpt.activePlaneId) || sculpt.planes[0];
+
+  // Auto-enable Sequence B glimpse in X-Ray mode even if user hasn't toggled it manually
+  const effectivePatternCfg = useMemo(
+    () => ({
+      ...patternCfg,
+      showSequenceB: Boolean(patternCfg.showSequenceB || isXrayMode),
+    }),
+    [patternCfg, isXrayMode]
+  );
+
+  // Memoized fast pattern computation
+  const patternResult = useMemo(() => {
+    if (
+      (!showPatterns && !patternCfg.showBlockStock) ||
+      (!patternCfg.enabled && !patternCfg.showBlockStock) ||
+      (patternCfg.mode === "none" && !patternCfg.showBlockStock)
+    ) {
+      return null;
+    }
+    return generateSurfacePatterns(design.parameters, design.topGeometry, effectivePatternCfg);
+  }, [showPatterns, design.parameters, design.topGeometry, patternCfg, effectivePatternCfg]);
+
+  // Coalesced on-demand renderer
+  const requestRender = useCallback(() => {
+    if (rafScheduledRef.current !== null) return;
+    rafScheduledRef.current = requestAnimationFrame(() => {
+      rafScheduledRef.current = null;
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (controls) controls.update();
+      if (renderer && scene && camera) {
+        renderer.render(scene, camera);
+      }
+    });
+  }, []);
+
+  const stopIntroAnimation = useCallback(() => {
+    if (introRafRef.current !== null) {
+      cancelAnimationFrame(introRafRef.current);
+      introRafRef.current = null;
+    }
+    const group = contentGroupRef.current;
+    if (group) {
+      group.position.y = 0;
+      group.rotation.y = 0;
+    }
+    if (rimLightRef.current) {
+      rimLightRef.current.intensity = isLightStageRef.current ? 1.15 : 0.9;
+    }
+  }, []);
+
+  const applyHeroCameraPose = useCallback(
+    (preset: "iso" | "top" | "side" | "front" = "iso") => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+      const { center, distance } = heroFrameRef.current;
+      controls.target.copy(center);
+
+      if (preset === "top") {
+        camera.position.set(center.x, center.y + distance * 1.18, center.z + 1.5);
+      } else if (preset === "side") {
+        camera.position.set(center.x, center.y + distance * 0.08, center.z + distance * 1.15);
+      } else if (preset === "front") {
+        camera.position.set(center.x - distance * 1.1, center.y + distance * 0.16, center.z);
+      } else {
+        const dir = new THREE.Vector3(0.56, 0.44, 0.78).normalize();
+        camera.position.copy(center).addScaledVector(dir, distance);
+      }
+      controls.update();
+      requestRender();
+    },
+    [requestRender]
+  );
+
+  const playIntroAnimation = useCallback(() => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const group = contentGroupRef.current;
+    if (!camera || !controls || !group) return;
+
+    stopIntroAnimation();
+
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced || isSoftwareGlRef.current) {
+      applyHeroCameraPose("iso");
+      return;
+    }
+
+    const { center, distance } = heroFrameRef.current;
+    const endDir = new THREE.Vector3(0.56, 0.44, 0.78).normalize();
+    const endPos = center.clone().addScaledVector(endDir, distance);
+    const durationMs = 1950;
+    const startTime = performance.now();
+    const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const rawT = Math.min(1, elapsed / durationMs);
+      const t = easeOutCubic(rawT);
+
+      const angleOffset = (1 - t) * 0.92;
+      const distMult = 1 + (1 - t) * 0.52;
+      const elevOffset = (1 - t) * 0.32;
+      const baseAngle = Math.atan2(endDir.x, endDir.z);
+      const curAngle = baseAngle - angleOffset;
+      const curDist = distance * distMult;
+      const horiz = Math.sqrt(endDir.x * endDir.x + endDir.z * endDir.z);
+
+      camera.position.set(
+        center.x + Math.sin(curAngle) * horiz * curDist,
+        center.y + (endDir.y + elevOffset) * curDist,
+        center.z + Math.cos(curAngle) * horiz * curDist
+      );
+      controls.target.copy(center);
+      controls.update();
+
+      group.position.y = (1 - t) * 9;
+      group.rotation.y = (1 - t) * 0.22;
+      if (rimLightRef.current) {
+        const baseRim = isLightStageRef.current ? 1.15 : 0.9;
+        rimLightRef.current.intensity = baseRim + Math.sin(rawT * Math.PI) * 0.75;
+      }
+
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      if (renderer && scene) {
+        renderer.render(scene, camera);
+      }
+
+      if (rawT < 1) {
+        introRafRef.current = requestAnimationFrame(step);
+      } else {
+        camera.position.copy(endPos);
+        group.position.y = 0;
+        group.rotation.y = 0;
+        if (rimLightRef.current) {
+          rimLightRef.current.intensity = isLightStageRef.current ? 1.15 : 0.9;
+        }
+        introRafRef.current = null;
+        requestRender();
+      }
+    };
+
+    introRafRef.current = requestAnimationFrame(step);
+  }, [applyHeroCameraPose, requestRender, stopIntroAnimation]);
+
+  // 1. Initialize Three.js Scene (once)
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    const w = mount.clientWidth || window.innerWidth;
+    const h = mount.clientHeight || window.innerHeight;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#F3F6FA");
+    scene.fog = new THREE.FogExp2("#F3F6FA", 0.00085);
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(36, Math.max(0.2, w / Math.max(1, h)), 0.5, 3500);
+    camera.position.set(135, 115, 195);
+    cameraRef.current = camera;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+        preserveDrawingBuffer: false,
+      });
+    } catch (err) {
+      setWebglError(err instanceof Error ? err.message : "WebGL context could not be created");
+      return;
+    }
+    setWebglError(null);
+
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const rendererStr = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    const isSoft = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr);
+    isSoftwareGlRef.current = isSoft;
+
+    renderer.setPixelRatio(isSoft ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    rendererRef.current = renderer;
+
+    mount.innerHTML = "";
+    mount.appendChild(renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    // Balanced 4-light industrial design studio rig
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.35);
+    scene.add(hemi);
+    hemiLightRef.current = hemi;
+
+    const key = new THREE.DirectionalLight(0xffffff, 2.0);
+    key.position.set(130, 220, 175);
+    scene.add(key);
+    keyLightRef.current = key;
+
+    const fill = new THREE.DirectionalLight(0xe0f2fe, 0.9);
+    fill.position.set(-140, -60, 120);
+    scene.add(fill);
+    fillLightRef.current = fill;
+
+    const rim = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rim.position.set(-160, 95, -150);
+    scene.add(rim);
+    rimLightRef.current = rim;
+
+    // Dual-polarity stage calibration discs + soft contact shadows
+    const darkStage = createStudioStageTexture();
+    const lightStage = createHyperWhiteStageTexture();
+    const darkShadow = createContactShadowTexture();
+    const lightShadow = createSoftLightShadowTexture();
+    stageTexturesRef.current = { darkStage, lightStage, darkShadow, lightShadow };
+
+    const stageGroup = new THREE.Group();
+    stageGroup.position.y = -24;
+
+    const stageGeo = new THREE.PlaneGeometry(460, 460);
+    stageGeo.rotateX(-Math.PI / 2);
+    const stageMat = new THREE.MeshBasicMaterial({
+      map: lightStage,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.95,
+    });
+    stageMatRef.current = stageMat;
+    stageGroup.add(new THREE.Mesh(stageGeo, stageMat));
+
+    const shadowGeo = new THREE.PlaneGeometry(250, 96);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: lightShadow,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.9,
+    });
+    shadowMatRef.current = shadowMat;
+    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowMesh.position.y = 0.25;
+    stageGroup.add(shadowMesh);
+
+    scene.add(stageGroup);
+    stageGroupRef.current = stageGroup;
+
+    const contentGroup = new THREE.Group();
+    scene.add(contentGroup);
+    contentGroupRef.current = contentGroup;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0, 0);
+    controls.enableDamping = !isSoft;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 40;
+    controls.maxDistance = 1800;
+    controls.maxPolarAngle = Math.PI * 0.96;
+    controls.addEventListener("start", () => stopIntroAnimation());
+    controls.addEventListener("change", () => requestRender());
+    controlsRef.current = controls;
+
+    const onLost = (e: Event) => e.preventDefault();
+    const onRestored = () => requestRender();
+    renderer.domElement.addEventListener("webglcontextlost", onLost);
+    renderer.domElement.addEventListener("webglcontextrestored", onRestored);
+
+    const onResetView = () => {
+      stopIntroAnimation();
+      applyHeroCameraPose("iso");
+    };
+    window.addEventListener("reset-spoon-3d-view", onResetView);
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+
+    const updateNdc = (ev: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      if (sculptToolRef.current === "orbit") return;
+      updateNdc(ev);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(cpMeshesRef.current, false);
+      if (hits.length > 0) {
+        const hitCpId = hits[0].object.userData.cpId as string;
+        const currSculpt = designRef.current.parameters.sculptState || getDefaultSculptState();
+        const cp = currSculpt.controlPoints.find((c) => c.id === hitCpId);
+        if (!cp) return;
+        dragStateRef.current = {
+          active: true,
+          cpId: hitCpId,
+          startY: ev.clientY,
+          startX: ev.clientX,
+          origPullY: cp.pullY,
+          origPinch: cp.pinch,
+        };
+        setSelectedCpId(hitCpId);
+        controls.enabled = false;
+        renderer.domElement.style.cursor = "ns-resize";
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!dragStateRef.current.active || !dragStateRef.current.cpId) return;
+      const dy = dragStateRef.current.startY - ev.clientY;
+      const dx = ev.clientX - dragStateRef.current.startX;
+      if (sculptToolRef.current === "pull") {
+        const nextPull = Math.max(-18, Math.min(18, dragStateRef.current.origPullY + dy * 0.14));
+        updateSculptControlPoint(dragStateRef.current.cpId, {
+          pullY: Number(nextPull.toFixed(1)),
+        });
+      } else if (sculptToolRef.current === "pinch") {
+        const nextPinch = Math.max(
+          -12,
+          Math.min(12, dragStateRef.current.origPinch + (dx - dy * 0.2) * 0.1)
+        );
+        updateSculptControlPoint(dragStateRef.current.cpId, {
+          pinch: Number(nextPinch.toFixed(1)),
+        });
+      }
+    };
+
+    const onPointerUp = () => {
+      if (dragStateRef.current.active) {
+        dragStateRef.current.active = false;
+        dragStateRef.current.cpId = null;
+        controls.enabled = true;
+        renderer.domElement.style.cursor = "grab";
+      }
+    };
+
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          camera.aspect = width / height;
+          camera.updateProjectionMatrix();
+          renderer.setSize(width, height);
+          requestRender();
+        }
+      }
+    });
+    ro.observe(mount);
+
+    setSceneReadyTick((t) => t + 1);
+    requestRender();
+
+    return () => {
+      ro.disconnect();
+      stopIntroAnimation();
+      hasPlayedIntroRef.current = false;
+      if (rafScheduledRef.current !== null) {
+        cancelAnimationFrame(rafScheduledRef.current);
+        rafScheduledRef.current = null;
+      }
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("webglcontextlost", onLost);
+      renderer.domElement.removeEventListener("webglcontextrestored", onRestored);
+      window.removeEventListener("reset-spoon-3d-view", onResetView);
+      controls.dispose();
+      stageGeo.dispose();
+      stageMat.dispose();
+      shadowGeo.dispose();
+      shadowMat.dispose();
+      darkStage.dispose();
+      lightStage.dispose();
+      darkShadow.dispose();
+      lightShadow.dispose();
+      stageTexturesRef.current = null;
+      woodTexCacheRef.current.forEach((entry) => entry.dispose());
+      woodTexCacheRef.current.clear();
+      envTarget.dispose();
+      renderer.dispose();
+      rendererRef.current = null;
+      contentGroupRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+    };
+  }, [applyHeroCameraPose, requestRender, stopIntroAnimation, updateSculptControlPoint]);
+
+  // 2. Sync Studio Backdrop, Lighting Rig & Stage Calibration Disc with active view mode
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const stageTex = stageTexturesRef.current;
+    if (!scene || !stageTex) return;
+
+    scene.background = new THREE.Color(stageBgHex);
+    scene.fog = new THREE.FogExp2(stageBgHex, isLightStage ? 0.00085 : 0.00115);
+
+    if (stageMatRef.current) {
+      stageMatRef.current.map = isLightStage ? stageTex.lightStage : stageTex.darkStage;
+      stageMatRef.current.opacity = isLightStage ? 0.96 : 0.92;
+      stageMatRef.current.needsUpdate = true;
+    }
+    if (shadowMatRef.current) {
+      shadowMatRef.current.map = isLightStage ? stageTex.lightShadow : stageTex.darkShadow;
+      shadowMatRef.current.opacity = isLightStage ? 0.88 : 0.84;
+      shadowMatRef.current.needsUpdate = true;
+    }
+
+    if (hemiLightRef.current) {
+      hemiLightRef.current.color.setHex(isLightStage ? 0xffffff : 0xe0f2fe);
+      hemiLightRef.current.groundColor.setHex(isLightStage ? 0xcbd5e1 : 0x1e293b);
+      hemiLightRef.current.intensity = isLightStage ? 1.38 : 0.95;
+    }
+    if (keyLightRef.current) {
+      keyLightRef.current.color.setHex(isLightStage ? 0xffffff : 0xfff5e4);
+      keyLightRef.current.intensity = isLightStage ? 2.0 : 2.25;
+    }
+    if (fillLightRef.current) {
+      fillLightRef.current.color.setHex(isLightStage ? 0xe0f2fe : 0x93c5fd);
+      fillLightRef.current.intensity = isLightStage ? 0.88 : 0.65;
+    }
+    if (rimLightRef.current) {
+      rimLightRef.current.color.setHex(isLightStage ? 0x38bdf8 : 0x22d3ee);
+      rimLightRef.current.intensity = isLightStage ? 1.15 : 0.9;
+    }
+
+    requestRender();
+  }, [sceneReadyTick, isLightStage, stageBgHex, requestRender]);
+
+  // 3. Rebuild Spoon Mesh, Transparent Optical Shells, Enhanced 3D Patterns, Planes & Nodes
+  useEffect(() => {
+    const group = contentGroupRef.current;
+    if (!group) return;
+
+    const geometriesToDispose = new Set<THREE.BufferGeometry>();
+    const materialsToDispose = new Set<THREE.Material>();
+    while (group.children.length > 0) {
+      const obj = group.children[0];
+      obj.traverse((child) => {
+        const geo = (child as THREE.Mesh).geometry;
+        if (geo) geometriesToDispose.add(geo);
+        const mat = (child as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => materialsToDispose.add(m));
+        else if (mat) materialsToDispose.add(mat);
+      });
+      group.remove(obj);
+    }
+    geometriesToDispose.forEach((g) => g.dispose());
+    materialsToDispose.forEach((m) => m.dispose());
+    cpMeshesRef.current = [];
+    planeMeshesRef.current = [];
+
+    const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry);
+    const activeFinish = design.displaySettings.renderStyle || "wood_walnut";
+    const palette = WOOD_FINISH_PALETTE[activeFinish] || WOOD_FINISH_PALETTE.wood_walnut;
+    const patPalette = getPatternPalette(isLightStage, isXrayMode);
+
+    let framingMesh: THREE.Mesh;
+
+    if (reviewMode === "stress" && stressSim) {
+      const heatedGeo = applyStressHeatmapToGeometry(
+        meshData.geometry,
+        stressSim,
+        stressConfig,
+        meshData.minX,
+        meshData.totalLength
+      );
+      meshData.geometry.dispose();
+      const heatMat = createStressHeatmapMaterial(stressConfig.translucent, isLightStage);
+      const spoonMesh = new THREE.Mesh(heatedGeo, heatMat);
+      spoonMesh.name = "spoon_body";
+      spoonMesh.renderOrder = stressConfig.translucent ? 2 : 0;
+      group.add(spoonMesh);
+
+      const overlayGroup = createStressOverlays3DGroup(
+        stressSim,
+        stressConfig,
+        heatedGeo,
+        meshData.minX,
+        meshData.midX,
+        meshData.totalLength,
+        isLightStage
+      );
+      group.add(overlayGroup);
+      framingMesh = spoonMesh;
+    } else if (
+      reviewMode === "hyper_white" ||
+      reviewMode === "frosted_quartz" ||
+      reviewMode === "xray_scan"
+    ) {
+      // Dual-pass optical shell: subtle back wall (renderOrder 1) + crisp Fresnel front shell (renderOrder 2)
+      const backMat = createHyperWhiteShellMaterial(reviewMode, "back");
+      const frontMat = createHyperWhiteShellMaterial(reviewMode, "front");
+
+      const backMesh = new THREE.Mesh(meshData.geometry, backMat);
+      backMesh.name = "spoon_body_back";
+      backMesh.renderOrder = 1;
+      group.add(backMesh);
+
+      const frontMesh = new THREE.Mesh(meshData.geometry, frontMat);
+      frontMesh.name = "spoon_body";
+      frontMesh.renderOrder = 2;
+      group.add(frontMesh);
+
+      framingMesh = frontMesh;
+    } else {
+      let material: THREE.Material;
+      if (reviewMode === "wire") {
+        material = new THREE.MeshBasicMaterial({
+          color: isLightStage ? 0x0f172a : 0x22d3ee,
+          wireframe: true,
+        });
+      } else if (reviewMode === "titanium") {
+        material = new THREE.MeshPhysicalMaterial({
+          color: 0xe2e8f0,
+          metalness: 0.94,
+          roughness: 0.19,
+          clearcoat: 0.45,
+          clearcoatRoughness: 0.14,
+        });
+      } else if (reviewMode === "clay") {
+        material = new THREE.MeshStandardMaterial({
+          color: 0xf1f5f9,
+          metalness: 0.02,
+          roughness: 0.62,
+        });
+      } else {
+        let woodTex = woodTexCacheRef.current.get(activeFinish);
+        if (!woodTex) {
+          woodTex = createProceduralWoodTextures(activeFinish);
+          woodTexCacheRef.current.set(activeFinish, woodTex);
+        }
+        material = new THREE.MeshPhysicalMaterial({
+          map: woodTex.map,
+          bumpMap: woodTex.bumpMap,
+          bumpScale: 0.38,
+          roughnessMap: woodTex.roughnessMap,
+          color: new THREE.Color(0xffffff).lerp(new THREE.Color(palette.diffuse), 0.16),
+          metalness: 0.04,
+          roughness: 0.86,
+          clearcoat: woodTex.clearcoat,
+          clearcoatRoughness: 0.34,
+        });
+      }
+
+      const spoonMesh = new THREE.Mesh(meshData.geometry, material);
+      spoonMesh.name = "spoon_body";
+      group.add(spoonMesh);
+      framingMesh = spoonMesh;
+    }
+
+    // Crisp optical rim silhouette trace for transparent styles
+    if (
+      patternResult?.contour3D?.length &&
+      (reviewMode === "hyper_white" || reviewMode === "frosted_quartz" || reviewMode === "xray_scan")
+    ) {
+      const rimVecs = patternResult.contour3D.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      rimVecs.push(rimVecs[0].clone());
+      const rimGeo = new THREE.BufferGeometry().setFromPoints(rimVecs);
+      const rimMat = new THREE.LineBasicMaterial({
+        color: isLightStage ? 0x0f172a : 0xf8fafc,
+        transparent: true,
+        opacity: reviewMode === "xray_scan" ? 0.45 : 0.24,
+      });
+      const rimLine = new THREE.Line(rimGeo, rimMat);
+      rimLine.renderOrder = 4;
+      group.add(rimLine);
+    }
+
+    // Optional Ghosted Concavity Cutter
+    const concavity = design.parameters.spoonConcavity;
+    if (showCutter && concavity?.enabled) {
+      group.add(createGhostedCutter3DGroup(concavity, meshData.midX));
+    }
+
+    // Enhanced 3D Surface Pattern Visualization (merged single-draw-call ribbons / grooves / laser / dots)
+    if (showPatterns && patternResult && patternCfg.enabled && patternCfg.mode !== "none") {
+      group.add(createPatternVisualizationGroup(patternResult, effectivePatternCfg, patPalette));
+    }
+
+    // Optional 3D CNC Stock Block Wireframe + Registration Index Pins
+    if (patternCfg.showBlockStock && patternResult) {
+      framingMesh.updateWorldMatrix(true, false);
+      const tmpBox = new THREE.Box3().setFromObject(framingMesh);
+      const tmpCenter = new THREE.Vector3();
+      tmpBox.getCenter(tmpCenter);
+      group.add(
+        createCncStockBlockGroup(patternResult, effectivePatternCfg, patPalette, tmpCenter.y)
+      );
+    }
+
+    // Translucent Subdividing Planes (Cut / Trim / Pull / Push)
+    if (showPlanes) {
+      for (const ps of meshData.planeSlices) {
+        const isActive = ps.plane.id === sculpt.activePlaneId;
+        const planeGroup = new THREE.Group();
+        planeGroup.position.set(ps.x, ps.yCenter, 0);
+
+        const pGeo = new THREE.PlaneGeometry(ps.halfW * 2, ps.height);
+        pGeo.rotateY(Math.PI / 2);
+
+        const color =
+          ps.plane.cutMode !== "none"
+            ? 0xf43f5e
+            : isActive
+            ? isLightStage
+              ? 0x0284c7
+              : 0x22d3ee
+            : isLightStage
+            ? 0x64748b
+            : 0x475569;
+
+        const pMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: isActive ? 0.14 : 0.05,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        planeGroup.add(new THREE.Mesh(pGeo, pMat));
+
+        const edgesGeo = new THREE.EdgesGeometry(pGeo);
+        const edgesMat = new THREE.LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: isActive ? 0.92 : 0.4,
+        });
+        planeGroup.add(new THREE.LineSegments(edgesGeo, edgesMat));
+
+        group.add(planeGroup);
+        planeMeshesRef.current.push(planeGroup);
+      }
+    }
+
+    // Interactive 3D Sculpt Control Points
+    if (showPoints) {
+      const sphereGeo = new THREE.SphereGeometry(2.6, 16, 12);
+      for (const item of meshData.controlPointWorldPositions) {
+        const isSel = item.cp.id === selectedCpId;
+        const mat = new THREE.MeshStandardMaterial({
+          color:
+            sculptTool === "pinch"
+              ? 0xf59e0b
+              : isSel
+              ? isLightStage
+                ? 0x0284c7
+                : 0x22d3ee
+              : isLightStage
+              ? 0x334155
+              : 0xe2e8f0,
+          emissive:
+            sculptTool === "pinch"
+              ? 0xb45309
+              : isSel
+              ? isLightStage
+                ? 0x0284c7
+                : 0x0891b2
+              : 0x1e293b,
+          emissiveIntensity: isSel ? 0.55 : 0.18,
+          roughness: 0.25,
+          metalness: 0.25,
+        });
+        const node = new THREE.Mesh(sphereGeo, mat);
+        node.position.set(item.x, item.y, item.z);
+        node.userData.cpId = item.cp.id;
+        group.add(node);
+        cpMeshesRef.current.push(node);
+
+        const stemGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(item.x, item.y - 5.5, item.z),
+          new THREE.Vector3(item.x, item.y, item.z),
+        ]);
+        const stem = new THREE.Line(
+          stemGeo,
+          new THREE.LineBasicMaterial({
+            color: isSel ? (isLightStage ? 0x0284c7 : 0x22d3ee) : 0x64748b,
+            transparent: true,
+            opacity: 0.65,
+          })
+        );
+        group.add(stem);
+      }
+    }
+
+    // Dynamic Box3 hero framing
+    framingMesh.updateWorldMatrix(true, false);
+    const box = new THREE.Box3().setFromObject(framingMesh);
+    if (!box.isEmpty()) {
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+
+      const camera = cameraRef.current;
+      const fovRad = THREE.MathUtils.degToRad(camera?.fov || 36);
+      const aspect = camera?.aspect || 1.6;
+      const halfH = Math.max(12, size.y * 0.5);
+      const halfW = Math.max(24, Math.max(size.x, size.z) * 0.5);
+      const distV = (halfH / Math.tan(fovRad * 0.5)) * 1.65;
+      const hFovRad = 2 * Math.atan(Math.tan(fovRad * 0.5) * aspect);
+      const distH = (halfW / Math.tan(hFovRad * 0.5)) * 1.48;
+      const heroDistance = Math.max(110, Math.min(1450, Math.max(distV, distH)));
+
+      heroFrameRef.current = {
+        center,
+        distance: heroDistance,
+        minY: box.min.y,
+      };
+
+      if (stageGroupRef.current) {
+        stageGroupRef.current.position.y = Math.min(-16, box.min.y - 9);
+        const stageScale = Math.max(0.9, Math.min(5.5, size.x / 210));
+        stageGroupRef.current.scale.set(stageScale, 1, stageScale);
+      }
+
+      if (!hasPlayedIntroRef.current) {
+        hasPlayedIntroRef.current = true;
+        playIntroAnimation();
+        return;
+      }
+    }
+
+    requestRender();
+  }, [
+    sceneReadyTick,
+    design.parameters,
+    design.topGeometry,
+    design.displaySettings.renderStyle,
+    reviewMode,
+    isLightStage,
+    isXrayMode,
+    patternResult,
+    effectivePatternCfg,
+    patternCfg.enabled,
+    patternCfg.mode,
+    patternCfg.showBlockStock,
+    showPatterns,
+    showPlanes,
+    showPoints,
+    showCutter,
+    sculpt.activePlaneId,
+    selectedCpId,
+    sculptTool,
+    stressSim,
+    stressConfig,
+    playIntroAnimation,
+    requestRender,
+  ]);
+
+  const setCameraPreset = (preset: "iso" | "top" | "side" | "front") => {
+    stopIntroAnimation();
+    applyHeroCameraPose(preset);
+  };
+
+  // Cohesive Hyper-White Transparent HUD theme tokens (NO backdrop-filter over WebGL!)
+  const hudPanel = isLightStage
+    ? "bg-white/78 border border-slate-900/12 text-slate-900 shadow-[0_8px_32px_rgba(15,23,42,0.08)]"
+    : "bg-white/[0.08] border border-white/20 text-white shadow-[0_12px_36px_rgba(0,0,0,0.42)]";
+  const hudMuted = isLightStage ? "text-slate-500" : "text-slate-300/80";
+  const hudDivider = isLightStage ? "border-slate-900/10" : "border-white/15";
+  const hudBtnInactive = isLightStage
+    ? "text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.05] border-transparent"
+    : "text-slate-200/85 hover:text-white hover:bg-white/[0.08] border-transparent";
+  const hudBtnActive = isLightStage
+    ? "bg-slate-900 text-white border-slate-900"
+    : "bg-white/95 text-slate-950 border-white";
+  const hudChipOff = isLightStage
+    ? "bg-white/70 border-slate-900/12 text-slate-600 hover:text-slate-950 hover:border-slate-900/30"
+    : "bg-white/[0.07] border-white/15 text-slate-200/85 hover:text-white hover:border-white/35";
+  const hudChipOn = isLightStage
+    ? "bg-slate-900/90 border-slate-900 text-white"
+    : "bg-white/92 border-white text-slate-950";
+  const hudInputBg = isLightStage
+    ? "bg-white/80 border-slate-900/15 text-slate-900"
+    : "bg-white/[0.08] border-white/20 text-white";
+  const hudAccentRange = isLightStage ? "accent-slate-900" : "accent-white";
+
+  const visualStyle: PatternVisualStyle = patternCfg.visualStyle || "luminous_tubes";
+
+  return (
+    <div
+      className="relative w-full h-full overflow-hidden select-none font-mono transition-colors duration-300"
+      style={{ backgroundColor: stageBgHex }}
+    >
+      {/* Isolated WebGL Mount Container */}
+      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+      {webglError && (
+        <div
+          className={`absolute inset-0 z-30 flex items-center justify-center p-6 text-center ${
+            isLightStage ? "bg-[#F3F6FA]/95" : "bg-[#070D16]/95"
+          }`}
+        >
+          <div className={`max-w-sm rounded-xl p-4 space-y-2 ${hudPanel}`}>
+            <div className="text-xs font-bold uppercase tracking-widest text-rose-500">
+              3D Renderer Unavailable
+            </div>
+            <p className={`text-[11px] font-sans ${hudMuted}`}>
+              {webglError}. Switch to <strong>02 Vector</strong> mode to keep editing your spoon
+              outline and patterns.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center Minimal Camera & Sculpt Tool Bar */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 max-w-[calc(100vw-2rem)]">
+        <div className={`flex items-center rounded-lg p-0.5 ${hudPanel}`}>
+          {(
+            [
+              { id: "orbit", label: "Orbit", icon: Eye },
+              { id: "pull", label: "Pull/Push", icon: Move },
+              { id: "pinch", label: "Pinch", icon: Minimize2 },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = sculptTool === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => {
+                  setSculptTool(t.id);
+                  if (t.id !== "orbit") setShowPoints(true);
+                }}
+                className={`px-2 py-1 rounded text-[10.5px] font-bold flex items-center gap-1 border transition-colors whitespace-nowrap ${
+                  active ? hudBtnActive : hudBtnInactive
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span className="hidden sm:inline">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className={`hidden md:flex items-center rounded-lg p-0.5 text-[10px] ${hudPanel}`}>
+          {(["iso", "top", "side", "front"] as const).map((v) => (
+            <button
+              key={v}
+              onClick={() => setCameraPreset(v)}
+              className={`px-2 py-1 uppercase font-bold rounded transition-colors ${hudBtnInactive}`}
+            >
+              {v}
+            </button>
+          ))}
+          <button
+            onClick={playIntroAnimation}
+            className={`px-2 py-1 uppercase font-bold border-l ml-0.5 transition-colors ${hudDivider} ${
+              isLightStage
+                ? "text-sky-700 hover:text-slate-950"
+                : "text-sky-200 hover:text-white"
+            }`}
+            title="Replay opening animation & center spoon"
+          >
+            Focus
+          </button>
+        </div>
+      </div>
+
+      {/* Top-Right Compact Layer Toggles */}
+      <div className="absolute top-3 right-3 z-20 flex flex-wrap justify-end items-center gap-1 max-w-[40vw]">
+        {[
+          {
+            label: "Stress",
+            active: reviewMode === "stress",
+            toggle: () => {
+              if (reviewMode === "stress") {
+                setReviewMode("hyper_white");
+              } else {
+                setReviewMode("stress");
+                updateStress({ showAnalyticsPanel: true });
+                setDockTab("stress");
+              }
+            },
+          },
+          { label: "Vectors", active: showPatterns, toggle: () => setShowPatterns((v) => !v) },
+          {
+            label: "Back",
+            active: Boolean(patternCfg.showSequenceB || isXrayMode),
+            toggle: () => updateSurfacePattern({ showSequenceB: !patternCfg.showSequenceB }),
+          },
+          {
+            label: "Stock",
+            active: Boolean(patternCfg.showBlockStock),
+            toggle: () => updateSurfacePattern({ showBlockStock: !patternCfg.showBlockStock }),
+          },
+          { label: "Planes", active: showPlanes, toggle: () => setShowPlanes((v) => !v) },
+          { label: "Nodes", active: showPoints, toggle: () => setShowPoints((v) => !v) },
+          { label: "Cutter", active: showCutter, toggle: () => setShowCutter((v) => !v) },
+        ].map((item) => (
+          <button
+            key={item.label}
+            onClick={item.toggle}
+            className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap ${
+              item.active ? hudChipOn : hudChipOff
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Collapsible Bottom Control Dock (Hyper-White Transparent Sci-Fi Chrome) */}
+      <div
+        className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(96vw,960px)] rounded-xl overflow-hidden transition-colors duration-200 ${hudPanel}`}
+      >
+        <div
+          className={`flex items-center justify-between px-3 py-1.5 border-b ${hudDivider} ${
+            isLightStage ? "bg-white/60" : "bg-white/[0.04]"
+          }`}
+        >
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {(
+              [
+                { id: "patterns", label: "Patterns & CNC", icon: Layers },
+                { id: "stress", label: "Stress & FEA", icon: Activity },
+                { id: "render", label: "Transparent Views", icon: SlidersHorizontal },
+                { id: "planes", label: "Subdiv Planes", icon: Scissors },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isSel = dockTab === tab.id && dockOpen;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setDockTab(tab.id);
+                    setDockOpen(true);
+                    if (tab.id === "stress" && reviewMode !== "stress") {
+                      setReviewMode("stress");
+                      updateStress({ showAnalyticsPanel: true });
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
+                    isSel ? hudBtnActive : hudBtnInactive
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={`flex items-center gap-2 text-[10px] shrink-0 ${hudMuted}`}>
+            <span className="hidden sm:inline tabular-nums">
+              {design.parameters.overallLength}×{design.parameters.bowlWidth}×
+              {design.parameters.bowlDepth} mm
+            </span>
+            <button
+              onClick={() => setDockOpen((v) => !v)}
+              className={`p-1 rounded transition-colors ${hudBtnInactive}`}
+              title={dockOpen ? "Collapse Dock" : "Expand Dock"}
+            >
+              {dockOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {dockOpen && (
+          <div className="p-3 text-xs space-y-2.5">
+            {/* TAB 1: ENHANCED SURFACE PATTERNS & 3D CNC VECTOR TOOLS */}
+            {dockTab === "patterns" && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* Pattern Algorithm Mode */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: "parallel", label: "Parallel" },
+                        { id: "differential_growth", label: "Diff Growth" },
+                        { id: "contour_iso", label: "Topo Iso" },
+                        { id: "hybrid", label: "Hybrid" },
+                        { id: "none", label: "Off" },
+                      ] as Array<{ id: SurfacePatternMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => updateSurfacePattern({ mode: m.id, enabled: m.id !== "none" })}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase border transition-colors whitespace-nowrap ${
+                          patternCfg.mode === m.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Seed & Vector Exports */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div
+                      className={`flex items-center gap-1 border rounded px-2 py-0.5 text-[10px] ${hudInputBg}`}
+                    >
+                      <span className={hudMuted}>SEED</span>
+                      <input
+                        type="number"
+                        value={patternCfg.seed}
+                        onChange={(e) =>
+                          updateSurfacePattern({
+                            seed: Math.max(1, parseInt(e.target.value, 10) || 1),
+                          })
+                        }
+                        className="w-14 bg-transparent font-bold text-center focus:outline-none tabular-nums"
+                      />
+                      <button
+                        onClick={randomizePatternSeed}
+                        className="opacity-80 hover:opacity-100"
+                        title="Randomize seed"
+                      >
+                        <Dices className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => downloadCncDoubleSequenceSvg(design)}
+                      className={`px-2 py-1 rounded border text-[10px] font-bold whitespace-nowrap ${hudChipOff}`}
+                    >
+                      SVG 2-Seq
+                    </button>
+                    <button
+                      onClick={() => downloadCncDoubleSequenceDxf(design)}
+                      className={`px-2 py-1 rounded border text-[10px] font-bold whitespace-nowrap ${hudChipOff}`}
+                    >
+                      DXF 2-Seq
+                    </button>
+                    <button
+                      onClick={() => setPdfModalOpen(true)}
+                      className={`px-2.5 py-1 rounded border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap ${hudBtnActive}`}
+                    >
+                      <FileDown className="w-3 h-3" /> PDF
+                    </button>
+                  </div>
+                </div>
+
+                {/* Row 2: Zone + 3D Visualization Style + Unboxed Metrics */}
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t ${hudDivider}`}
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[9.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>
+                        Zone
+                      </span>
+                      {(["bowl", "handle", "full"] as SurfacePatternZone[]).map((z) => (
+                        <button
+                          key={z}
+                          onClick={() => updateSurfacePattern({ zone: z })}
+                          className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase transition-colors ${
+                            patternCfg.zone === z ? hudChipOn : hudChipOff
+                          }`}
+                        >
+                          {z}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[9.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>
+                        Render
+                      </span>
+                      {(
+                        [
+                          { id: "luminous_tubes", label: "Ridges" },
+                          { id: "engraved_ribbon", label: "Groove" },
+                          { id: "laser_wire", label: "Laser" },
+                          { id: "toolpath_dots", label: "Nodes" },
+                        ] as Array<{ id: PatternVisualStyle; label: string }>
+                      ).map((vs) => (
+                        <button
+                          key={vs.id}
+                          onClick={() => updateSurfacePattern({ visualStyle: vs.id })}
+                          className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase transition-colors ${
+                            visualStyle === vs.id ? hudChipOn : hudChipOff
+                          }`}
+                        >
+                          {vs.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {patternResult && (
+                    <div className={`text-[10px] tabular-nums flex items-center gap-2 ${hudMuted}`}>
+                      <span>{patternResult.polylines2D.length} paths</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{patternResult.stats.totalPathLengthMm} mm</span>
+                      {patternResult.stats.growthNodeCount > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{patternResult.stats.growthNodeCount} growth pts</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 3: Fine Parametric Sliders */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-x-3 gap-y-2 pt-1">
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>SPACE</span>
+                      <span className="tabular-nums font-bold">{patternCfg.parallelSpacingMm}mm</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.6"
+                      max="8"
+                      step="0.2"
+                      value={patternCfg.parallelSpacingMm}
+                      onChange={(e) =>
+                        updateSurfacePattern({ parallelSpacingMm: parseFloat(e.target.value) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>ANGLE</span>
+                      <span className="tabular-nums font-bold">{patternCfg.parallelAngleDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="-75"
+                      max="75"
+                      step="1"
+                      value={patternCfg.parallelAngleDeg}
+                      onChange={(e) =>
+                        updateSurfacePattern({ parallelAngleDeg: parseInt(e.target.value, 10) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>WAVE</span>
+                      <span className="tabular-nums font-bold">{patternCfg.parallelWaveAmpMm}mm</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="5"
+                      step="0.2"
+                      value={patternCfg.parallelWaveAmpMm}
+                      onChange={(e) =>
+                        updateSurfacePattern({ parallelWaveAmpMm: parseFloat(e.target.value) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>ISO / GROW</span>
+                      <span className="tabular-nums font-bold">
+                        {patternCfg.mode === "contour_iso"
+                          ? `${patternCfg.isoRingCount ?? 7}r`
+                          : patternCfg.growthIterations}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={patternCfg.mode === "contour_iso" ? "2" : "8"}
+                      max={patternCfg.mode === "contour_iso" ? "14" : "44"}
+                      step={patternCfg.mode === "contour_iso" ? "1" : "2"}
+                      value={
+                        patternCfg.mode === "contour_iso"
+                          ? patternCfg.isoRingCount ?? 7
+                          : patternCfg.growthIterations
+                      }
+                      onChange={(e) =>
+                        patternCfg.mode === "contour_iso"
+                          ? updateSurfacePattern({ isoRingCount: parseInt(e.target.value, 10) })
+                          : updateSurfacePattern({ growthIterations: parseInt(e.target.value, 10) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>RIM INSET</span>
+                      <span className="tabular-nums font-bold">
+                        {(patternCfg.edgeInsetMm ?? 2.2).toFixed(1)}mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="6"
+                      step="0.2"
+                      value={patternCfg.edgeInsetMm ?? 2.2}
+                      onChange={(e) =>
+                        updateSurfacePattern({ edgeInsetMm: parseFloat(e.target.value) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>WIDTH</span>
+                      <span className="tabular-nums font-bold">
+                        {(patternCfg.lineWidthMm ?? 0.72).toFixed(2)}mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.3"
+                      max="1.4"
+                      step="0.06"
+                      value={patternCfg.lineWidthMm ?? 0.72}
+                      onChange={(e) =>
+                        updateSurfacePattern({ lineWidthMm: parseFloat(e.target.value) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: TRANSPARENT SCI-FI VIEW STYLES & SURFACE FINISHES */}
+            {dockTab === "render" && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: "hyper_white", label: "Hyper White" },
+                        { id: "frosted_quartz", label: "Frosted Quartz" },
+                        { id: "xray_scan", label: "X-Ray Scan" },
+                        { id: "pbr", label: "Wood PBR" },
+                        { id: "titanium", label: "Titanium" },
+                        { id: "clay", label: "Clay" },
+                        { id: "stress", label: "Strain Field" },
+                        { id: "wire", label: "Wireframe" },
+                      ] as Array<{ id: SurfaceReviewMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => setReviewMode(m.id)}
+                        className={`px-2.5 py-1 rounded text-[10.5px] font-bold border transition-colors whitespace-nowrap ${
+                          reviewMode === m.id ? hudBtnActive : hudChipOff
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Studio Stage Backdrop Override */}
+                  <div className="flex items-center gap-1">
+                    <span className={`text-[9.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>
+                      Stage
+                    </span>
+                    {(
+                      [
+                        { id: "auto", label: "Auto" },
+                        { id: "hyper_white", label: "White" },
+                        { id: "void", label: "Dark" },
+                      ] as Array<{ id: StageBackdropMode; label: string }>
+                    ).map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setBackdropMode(b.id)}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase transition-colors ${
+                          backdropMode === b.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {reviewMode === "pbr" && onSelectRenderStyle && (
+                  <div className={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${hudDivider}`}>
+                    {(
+                      [
+                        { id: "wood_walnut", label: "Walnut", swatch: "#7a5234" },
+                        { id: "wood_cherry", label: "Cherry", swatch: "#9e4f34" },
+                        { id: "wood_olive", label: "Olive", swatch: "#a68552" },
+                        { id: "wood_maple", label: "Maple", swatch: "#d4b48c" },
+                        { id: "wood_ash", label: "Ash", swatch: "#c8b99e" },
+                        { id: "wood_ebony", label: "Ebony", swatch: "#2d2a2e" },
+                      ] as const
+                    ).map((w) => {
+                      const active = design.displaySettings.renderStyle === w.id;
+                      return (
+                        <button
+                          key={w.id}
+                          onClick={() => onSelectRenderStyle(w.id)}
+                          className={`px-2 py-1 rounded border text-[10px] font-bold flex items-center gap-1.5 transition-colors ${
+                            active ? hudChipOn : hudChipOff
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-black/20"
+                            style={{ backgroundColor: w.swatch }}
+                          />
+                          {w.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: SUBDIVIDING PLANES */}
+            {dockTab === "planes" && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sculpt.planes.map((pl) => (
+                      <button
+                        key={pl.id}
+                        onClick={() => updateSculptState({ activePlaneId: pl.id })}
+                        className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                          pl.id === activePlane?.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {pl.name} {pl.cutMode !== "none" ? "[CUT]" : ""}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => addSubdividingPlane(0.56)}
+                      className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 ${hudChipOff}`}
+                    >
+                      <Plus className="w-3 h-3" /> Add
+                    </button>
+                    {activePlane && sculpt.planes.length > 1 && (
+                      <button
+                        onClick={() => deleteSubdividingPlane(activePlane.id)}
+                        className={`p-1 rounded border text-rose-500 ${hudChipOff}`}
+                        title="Delete Plane"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {(["none", "cut_before", "cut_after"] as const).map((cm) => (
+                      <button
+                        key={cm}
+                        onClick={() =>
+                          activePlane && updateSubdividingPlane(activePlane.id, { cutMode: cm })
+                        }
+                        className={`px-2 py-1 rounded text-[10px] font-bold border uppercase ${
+                          activePlane?.cutMode === cm
+                            ? cm === "none"
+                              ? hudChipOn
+                              : "bg-rose-500 border-rose-500 text-white"
+                            : hudChipOff
+                        }`}
+                      >
+                        {cm === "none" ? "No Cut" : cm === "cut_before" ? "Trim L" : "Trim R"}
+                      </button>
+                    ))}
+                    <button
+                      onClick={resetSculptState}
+                      className={`p-1 rounded border ${hudChipOff}`}
+                      title="Reset 3D Sculpt Planes & Points"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {activePlane && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    <label className="space-y-1">
+                      <div className={`flex justify-between text-[10px] ${hudMuted}`}>
+                        <span>STATION</span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(activePlane.positionT * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.06"
+                        max="0.94"
+                        step="0.01"
+                        value={activePlane.positionT}
+                        onChange={(e) =>
+                          updateSubdividingPlane(activePlane.id, {
+                            positionT: parseFloat(e.target.value),
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <div className={`flex justify-between text-[10px] ${hudMuted}`}>
+                        <span>PULL / PUSH</span>
+                        <span className="tabular-nums font-bold">
+                          {activePlane.pullPushMm.toFixed(1)}mm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="-16"
+                        max="16"
+                        step="0.5"
+                        value={activePlane.pullPushMm}
+                        onChange={(e) =>
+                          updateSubdividingPlane(activePlane.id, {
+                            pullPushMm: parseFloat(e.target.value),
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <div className={`flex justify-between text-[10px] ${hudMuted}`}>
+                        <span>PINCH / FLARE</span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(activePlane.pinchFactor * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.45"
+                        max="1.65"
+                        step="0.05"
+                        value={activePlane.pinchFactor}
+                        onChange={(e) =>
+                          updateSubdividingPlane(activePlane.id, {
+                            pinchFactor: parseFloat(e.target.value),
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <div className={`flex justify-between text-[10px] ${hudMuted}`}>
+                        <span>THICKNESS</span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(activePlane.thicknessScale * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.55"
+                        max="1.7"
+                        step="0.05"
+                        value={activePlane.thicknessScale}
+                        onChange={(e) =>
+                          updateSubdividingPlane(activePlane.id, {
+                            thicknessScale: parseFloat(e.target.value),
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: STRESS SIMULATION HEATMAP & BENDING ANALYTICS CONTROLS */}
+            {dockTab === "stress" && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: "von_mises", label: "Von Mises" },
+                        { id: "signed_bending", label: "Tension/Comp" },
+                        { id: "safety_factor", label: "Safety Factor" },
+                      ] as Array<{ id: StressMetricMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => {
+                          setReviewMode("stress");
+                          updateStress({
+                            metric: m.id,
+                            ramp: m.id === "signed_bending" ? "signed" : stressConfig.ramp === "signed" ? "turbo" : stressConfig.ramp,
+                          });
+                        }}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase border whitespace-nowrap ${
+                          stressConfig.metric === m.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: "turbo", label: "Turbo" },
+                        { id: "thermal", label: "Thermal" },
+                        { id: "signed", label: "Signed" },
+                      ] as Array<{ id: StressColorRamp; label: string }>
+                    ).map((r) => (
+                      <button
+                        key={r.id}
+                        onClick={() => updateStress({ ramp: r.id })}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase border ${
+                          stressConfig.ramp === r.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t ${hudDivider}`}>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className={`text-[9.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>Load At</span>
+                    {(
+                      [
+                        { id: "bowl_tip", label: "Tip" },
+                        { id: "bowl_center", label: "Center" },
+                        { id: "bowl_rim", label: "Rim" },
+                      ] as Array<{ id: StressLoadPos; label: string }>
+                    ).map((lp) => (
+                      <button
+                        key={lp.id}
+                        onClick={() => updateStress({ loadPosition: lp.id })}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                          stressConfig.loadPosition === lp.id ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        {lp.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => updateStress({ showVectors: !stressConfig.showVectors })}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                        stressConfig.showVectors ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Forces
+                    </button>
+                    <button
+                      onClick={() => updateStress({ translucent: !stressConfig.translucent })}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                        stressConfig.translucent ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Glass FEA
+                    </button>
+                    <button
+                      onClick={() => updateStress({ showAnalyticsPanel: !stressConfig.showAnalyticsPanel })}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                        stressConfig.showAnalyticsPanel ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Section HUD
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>LOAD</span>
+                      <span className="tabular-nums font-bold">{stressConfig.loadN} N</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="5"
+                      max="80"
+                      step="1"
+                      value={stressConfig.loadN}
+                      onChange={(e) => updateStress({ loadN: parseInt(e.target.value, 10) })}
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>SECTION CUT</span>
+                      <span className="tabular-nums font-bold">{Math.round(stressConfig.sectionT * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.05"
+                      max="0.95"
+                      step="0.01"
+                      value={stressConfig.sectionT}
+                      onChange={(e) => updateStress({ sectionT: parseFloat(e.target.value) })}
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>FLEX PREVIEW</span>
+                      <span className="tabular-nums font-bold">{stressConfig.deflectionScale}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="25"
+                      step="1"
+                      value={stressConfig.deflectionScale}
+                      onChange={(e) => updateStress({ deflectionScale: parseInt(e.target.value, 10) })}
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                      <span>TARGET SF</span>
+                      <span className="tabular-nums font-bold">{stressConfig.targetSafetyFactor.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.5"
+                      max="4.0"
+                      step="0.1"
+                      value={stressConfig.targetSafetyFactor}
+                      onChange={(e) =>
+                        updateStress({ targetSafetyFactor: parseFloat(e.target.value) })
+                      }
+                      className={`w-full ${hudAccentRange}`}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Section Bending Analytics Floating HUD */}
+      {reviewMode === "stress" && stressSim && stressConfig.showAnalyticsPanel && (
+        <SectionBendingAnalyticsHUD
+          sim={stressSim}
+          config={stressConfig}
+          isLightStage={isLightStage}
+          onChangeSectionT={(t) => updateStress({ sectionT: t })}
+          onClose={() => updateStress({ showAnalyticsPanel: false })}
+        />
+      )}
+    </div>
+  );
+};

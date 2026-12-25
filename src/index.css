@@ -1,0 +1,257 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: #05080F;
+    color: #F1F5F9;
+  }
+  
+  .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+  }
+  
+  .font-display {
+    font-family: 'Syne', sans-serif;
+  }
+
+  .font-serif-italic {
+    font-family: 'Playfair Display', serif;
+    font-style: italic;
+  }
+}
+
+/* Gnome Engine Sprite Animations & Reactive Window Physics */
+@keyframes gnome-squash-stretch {
+  0% {
+    transform: scale(1.2, 0.8) translateY(2px);
+  }
+  35% {
+    transform: scale(0.9, 1.1) translateY(-2px);
+  }
+  70% {
+    transform: scale(1.04, 0.96) translateY(0px);
+  }
+  100% {
+    transform: scale(1, 1) translateY(0px);
+  }
+}
+
+@keyframes gnome-window-perch {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes gnome-edge-wobble {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-4deg) translateY(-1px);
+  }
+  75% {
+    transform: rotate(4deg) translateY(0.5px);
+  }
+}
+
+@keyframes gnome-speech-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8) translateY(6px);
+  }
+  70% {
+    transform: scale(1.05) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes gnome-footing-ripple {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+.animate-gnome-landing {
+  animation: gnome-squash-stretch 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.animate-gnome-perch {
+  animation: gnome-window-perch 2.4s ease-in-out infinite;
+}
+
+.animate-gnome-wobble {
+  animation: gnome-edge-wobble 0.8s ease-in-out infinite;
+}
+
+.animate-gnome-speech {
+  animation: gnome-speech-pop 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.animate-gnome-ripple {
+  animation: gnome-footing-ripple 1.2s ease-out infinite;
+}
+
+@keyframes gnome-wand-cast {
+  0% {
+    transform: rotate(-30deg) scale(1);
+    filter: drop-shadow(0 0 2px #38BDF8);
+  }
+  50% {
+    transform: rotate(25deg) scale(1.25);
+    filter: drop-shadow(0 0 12px #FBBF24) drop-shadow(0 0 20px #EC4899);
+  }
+  100% {
+    transform: rotate(-10deg) scale(1.05);
+    filter: drop-shadow(0 0 4px #38BDF8);
+  }
+}
+
+@keyframes gnome-evolution-spin {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.7);
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 24px 6px rgba(251, 191, 36, 0.9), 0 0 40px 10px rgba(168, 85, 247, 0.5);
+    filter: brightness(1.35) drop-shadow(0 0 8px #F59E0B);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes gnome-cheer-bounce {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translateY(-8px) rotate(-8deg) scale(1.1, 0.9);
+  }
+  50% {
+    transform: translateY(-14px) rotate(6deg) scale(0.95, 1.15);
+  }
+  75% {
+    transform: translateY(-4px) rotate(-4deg) scale(1.05, 0.95);
+  }
+}
+
+@keyframes gnome-gift-shimmer {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    filter: drop-shadow(0 0 4px #FBBF24);
+  }
+  50% {
+    transform: scale(1.2) rotate(10deg);
+    filter: drop-shadow(0 0 14px #F472B6) drop-shadow(0 0 22px #60A5FA);
+  }
+}
+
+@keyframes portal-implosion {
+  0% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+    filter: hue-rotate(0deg) brightness(1.5);
+  }
+  60% {
+    transform: scale(1.3) rotate(360deg);
+    opacity: 0.9;
+    filter: hue-rotate(180deg) brightness(2.5);
+  }
+  100% {
+    transform: scale(0.01) rotate(720deg);
+    opacity: 0;
+    filter: brightness(0);
+  }
+}
+
+.animate-gnome-wand {
+  animation: gnome-wand-cast 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite alternate;
+}
+
+.animate-gnome-evolution {
+  animation: gnome-evolution-spin 1.4s ease-in-out infinite;
+}
+
+.animate-gnome-cheering {
+  animation: gnome-cheer-bounce 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.animate-gnome-gift {
+  animation: gnome-gift-shimmer 1.1s ease-in-out infinite;
+}
+
+.animate-portal-collapse {
+  animation: portal-implosion 0.8s cubic-bezier(0.7, 0, 0.84, 0) forwards;
+}
+
+/* Custom modernist geometric scrollbars for desktop & touch devices */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #090D16;
+  border: 1px solid #1E293B;
+}
+::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+  border: 1px solid #0F172A;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #F59E0B;
+}
+
+/* 2D Crisp Pixel Art Sprite Rendering */
+.pixel-art {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Sacred Bee Hive Animations */
+@keyframes floatPollen {
+  0% {
+    transform: translateY(0px) translateX(0px) scale(0.9);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translateY(-16px) translateX(8px) scale(1.15);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-30px) translateX(-6px) scale(1);
+    opacity: 0.2;
+  }
+}
+
+@keyframes honeycombGlowPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.3));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.85));
+  }
+}
+
+/* Horizontal scroll indicator for small screen navigation */
+@media (max-width: 768px) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+}
