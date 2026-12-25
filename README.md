@@ -1,10 +1,10 @@
-# BioArchitecture Studio — Spoon Generator
+# SpoonGym — Generative spoon generator
 
-**Open-source parametric 3D utensil modeler, ethereal acrylic & wood visualizer, structural stress analyzer, and double-sequence 3-axis CNC fabrication suite.**
+**Local-first, open-source generative spoon generator for woodcraft, TopoMesh refinement, structural bending analysis, and double-sequence 3-axis CNC fabrication.**
 
-Built for woodworkers, product designers, makerspaces, luthiers, and CNC fabrication labs who want to move from an organic idea to **precision-registered 3-axis spoon machining** directly in the browser — whether running a desktop `3018` garage router or an industrial VFD gantry.
+Built for woodworkers, product designers, makerspaces, luthiers, and CNC fabrication labs who want to move from an organic idea to **precision-registered 3-axis spoon machining** directly in the browser — with zero required API keys, zero token burn, and full local privacy, whether running a desktop `3018` garage router or an industrial VFD gantry.
 
-> **License & Ecosystem:** **MIT Open Source** — free forever, with no paywalls or subscriptions. Part of the open design ecosystem at **BioArchitecture Studio**. Organizations needing custom post-processors, bespoke enterprise CAD/CAM integrations, or engineering consulting can reach out via the in-app **Request Premium Service** form or email `bioarchitecturestudio@gmail.com`.
+> **License & Ecosystem:** **MIT Open Source** — free forever, with no paywalls, subscriptions, or cloud lock-in. Part of the open woodcraft and digital fabrication ecosystem. Organizations needing custom post-processors, bespoke CAD/CAM integrations, or engineering consulting can reach out via the in-app **Request Premium Service** form.
 
 ---
 
@@ -106,22 +106,28 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 | Module | Status | Notes |
 | :--- | :---: | :--- |
 | **Parametric 3D Loft, Pull/Push & Pinch Sculpting** | Stable | Fast $C^1$ manifold engine with welded seam normals and live control nodes |
+| **TopoMesh Density & Topology Refinement** | Stable | `− Density` / `+ Density` step controls (`24×12`–`240×96`), one-click `Refine Topology`, curvature-adaptive CDF ring packing, rim-locking Taubin fairing (`0×–6×`), pure quad-flow wireframe, iso-elevation contours, `Draft`/`Std`/`CNC High`/`Ultra` presets & live quad quality readout |
+| **Edge Fillet / Chamfer & CNC Profiling Tabs** | Stable | Live rim roundover fillet & 45° chamfer shaping (`0–4 mm`), edge crease highlight, configurable `rectangular` / `ramped_3d` holding tabs (`2–8` tabs, width, height, shift) with 3D bridge markers |
 | **Subdividing Planes & Concavity Cutter** | Stable | Cut, trim, pinch, flare, and cavity visualization |
 | **Crystal Frosted, Terracotta Ghost, Hyper White & X-Ray Shaders** | Stable | Gray-terracotta mineral shading, subsurface scatter, dual-pass depth |
 | **Live Opacity, Ghost Depth & Acrylic Wood Preview** | Stable | Zero-rebuild 60fps shader uniforms + acrylic ghost shell overlay |
-| **Surface Patterning (`Parallel`, `Diff Growth`, `Topo Iso`, `Hybrid`)** | Stable | Seeded PRNG, rim inset clipping, 4 single-draw-call 3D styles |
-| **Branching Action History Tree** | Stable | Transparent viewport overlay with non-destructive branches |
-| **Stress Simulation Heatmap & Section Bending HUD** | Beta | Analytical Euler-Bernoulli cantilever solver; anisotropic transverse failure criteria planned |
+| **Surface Patterning & Animated Diff Growth** | Stable | Seeded PRNG, step playback, density/rate/expansion zones, 4 single-draw-call styles |
+| **Transparent Movable Action History Tree** | Stable | Floating customizable window (tint, opacity, frame toggle, collapse, saved position) |
+| **3D Leader Annotations & Volume Metrics** | Stable | Live SVG callouts for volume, mass, area, stock waste, bowl mL & sanitized custom pins |
+| **Stress Simulation Heatmap & Section Bending HUD** | Stable | Euler-Bernoulli solver with live cross-section bowtie & iso-stress bands |
+| **Grain-Angle Strength Optimizer (Hankinson)** | Stable | Live `-45°..+45°` 3D wood fiber overlay synced to anisotropic $E(\theta)$ and $\text{MOR}(\theta)$ |
 | **8-Species Wood Structural Dataset** | Stable | USDA *Wood Handbook* kiln-dried values synced to FEA & CNC calculator |
-| **3-Axis CNC Chipload Calculator & Progressive Path Preview** | Beta | Physics-based chipload, scallop height, Auto-Tune & visual 3-stage toolpaths |
+| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | Metric GRBL/LinuxCNC `.nc` toolpaths, `Rough`/`Semi`/`Finish`/`Cutout`, profiling tabs, Seq A/B flip |
+| **Animated Subtractive Cutting Simulation** | Stable | Heightfield wood removal (`Solid`/`X-Ray`/`Ghost`) with cavity AO, chip spray & live removed cm³ |
+| **Local Zero-Token Fabrication Advisor** | Stable | 100% offline deterministic woodcraft/CNC checks, one-click fixes & PII-redacted compact agent brief |
+| **Security & Privacy Hardening** | Stable | Size-capped safe JSON import with prototype-key stripping, plain-text annotation sanitization & zero hardcoded personal contact records |
+| **Watertight STL / OBJ / 3MF & CNC Shop Pack Export** | Stable | Binary STL, OBJ (welded normals + relief), 3MF w/ wood color & bundled `.zip` shop pack |
 | **Double-Sequence SVG, R12 DXF & Procedural PDF Export** | Stable | Ready for Easel, Carbide Create, LightBurn, VCarve, and Fusion 360 |
 | **JSON Project Save / Local Library / QR Fabrication Cards** | Stable | Browser-local persistence; no cloud lock-in |
-| **Direct G-Code Post-Processors (GRBL / LinuxCNC / Masso)** | Planned | Currently outputs layered SVG/DXF vectors and machining parameters |
-| **Watertight STL / OBJ / STEP 3D Solid Export** | Planned | Direct CAM 3D-carve mesh output from the sculpted loft |
-| **Grain-Direction & Anisotropic Wood Orientation Optimizer** | Planned | Visualizing ring orientation against neck bending moment |
+| **Multi-Machine G-Code Post-Processors (Mach3 / Masso / Marlin)** | Planned | Dialect presets beyond metric GRBL/LinuxCNC |
 | **Community Wood Library & Tooling Presets JSON Import** | Planned | Crowdsourced species & vendor bit libraries via GitHub PRs |
 
-*Note: Some auxiliary studio modules (e.g., workspace/admin templates and request inquiry flows) are present as UI scaffolds tailored for BioArchitecture Studio's open-source ecosystem and do not impose licensing fees or lock any core modeling/CAM features.*
+*Note: Some auxiliary studio modules (e.g., workspace/admin templates and request inquiry flows) are present as optional UI scaffolds and do not impose licensing fees or lock any core local modeling/CAM features.*
 
 ---
 
@@ -147,6 +153,11 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 ---
 
 ## Export Formats
+- **Binary STL (`.stl`):** IEEE-754 little-endian watertight mesh in millimeter Z-Up CAD coordinates ready for Fusion 360, VCarve, and 3D printers.
+- **Wavefront OBJ (`.obj`):** Smooth welded normals, UVs, and optional separate `pattern_relief` object layer for Blender, Rhino, and CAM software.
+- **3MF Archive (`.3mf`):** OPC-compliant millimeter container with embedded hardwood color metadata for PrusaSlicer, Bambu Studio, and Cura.
+- **CNC Shop Pack (`.zip`):** Single-click bundle containing STL + OBJ + 3MF + Seq A/B metric `.nc` G-code + double-sequence SVG/DXF sheets + complete `SETUP_SHEET.txt` (material, grain-angle Hankinson strength, chipload, feeds, RPM, stock dimensions, and waste metrics).
+- **Metric 3-Axis G-Code (`.nc`):** Direct GRBL / LinuxCNC Sequence A (top bowl) and Sequence B (flipped underside relief) programs with holding tabs and safe retracts.
 - **SVG (Double-Sequence CNC):** Layered 2D vector sheet ready for Easel, Carbide Create, LightBurn, or Fusion 360.
 - **DXF (R12 ASCII):** Standard CAD layers — `STOCK_BLOCK`, `REG_PINS`, `SEQ_A_CUT`, `SEQ_A_PARALLEL`, `SEQ_A_CONTOUR_ISO`, `SEQ_A_DIFF_GROWTH`, and `SEQ_B_CUT`.
 - **Procedural PDF Plate Pack:** Deterministic seed-driven multi-page A4 landscape comparison and shop archive sheets (via `jsPDF`).
@@ -159,7 +170,8 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 - **3D Rendering:** Three.js `r186` (analytical GLSL optical/acrylic/FEA shaders, procedural PBR CanvasTextures, `RoomEnvironment` PMREM reflections, coalesced on-demand rendering)
 - **Export & Utilities:** `jsPDF`, `jszip`, `qrcode`, `zod`
 - **Core Modules:**
-  - `src/geometry/sculptMeshEngine.ts` — Manifold $C^1$ spoon loft, subdividing planes, welded seam normals
+  - `src/geometry/sculptMeshEngine.ts` — Manifold $C^1$ spoon loft, curvature-adaptive TopoMesh CDF, density step helpers, rim-locking Taubin fairing, edge fillet/chamfer & welded seam normals
+  - `src/geometry/topoMeshOverlay3D.ts` — Pure quad-flow wireframe overlay, triangle-plane iso-elevation contours & sharp edge seam detector
   - `src/geometry/surfacePatternEngine.ts` — Deterministic Mulberry32 parallel / growth / iso-contour generator
   - `src/geometry/patternMeshBuilder.ts` — Single-draw-call merged 3D ridges, grooves, laser wire, plunge dots & CNC stock cage
   - `src/geometry/studioMaterials.ts` — Procedural hardwood albedo/bump/roughness & stage calibration textures
@@ -167,13 +179,22 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
   - `src/analysis/pressureAnalysisEngine.ts` — Cantilever beam bending moments, perforations & safety factors
   - `src/analysis/stressField3D.ts` — Fiber bending stress, shear, elastic deflection & color ramps
   - `src/geometry/stressHeatmap3D.ts` — Iso-stress contour shader, flex preview, 3D load/fulcrum overlays & section ring
+  - `src/geometry/grainFlow3D.ts` — Live Hankinson anisotropic wood grain fiber overlay & bending retention solver
   - `src/materials/woodStructuralDataset.ts` — 8-species anisotropic hardwood mechanical & machinability dataset
   - `src/analysis/cncMachiningCalculator.ts` — Chipload, chip thinning, scallop height, MRR/power, Auto-Tune & progressive 3-axis toolpath builder
+  - `src/analysis/gcodeToolpathEngine.ts` — Metric GRBL/LinuxCNC `.nc` generator with configurable profiling holding tabs
+  - `src/geometry/gcodePreview3D.ts` — 3D G-code toolpath & holding-tab bridge preview overlay
+  - `src/geometry/cncCuttingSim3D.ts` — Animated subtractive wood removal heightfield simulation with cavity AO & chip particles
+  - `src/analysis/localFabricationAdvisor.ts` — 100% local, zero-token deterministic advisor & redacted agent brief generator
+  - `src/utils/securitySanitizer.ts` — Safe JSON import parser, prototype-pollution stripper, URL & plain-text sanitizers
+  - `src/export/mesh3DExportEngine.ts` — Binary STL, Wavefront OBJ, 3MF & CNC Shop Pack ZIP exporters
   - `src/export/exportEngine.ts` — SVG, layered R12 DXF & JSON exporters
   - `src/export/proceduralPdfGenerator.ts` — Seed-driven multi-page PDF plate generator
-  - `src/components/viewport/ThreeDStudioViewport.tsx` — Unified WebGL viewport, live opacity controls & collapsible dock
+  - `src/components/viewport/ThreeDStudioViewport.tsx` — Unified WebGL viewport, live opacity controls, TopoMesh & Tabs dock, and auto-arranged HUDs
   - `src/components/common/CncWoodcraftHUD.tsx` — Floating CNC chipload calculator & wood dataset HUD
-  - `src/components/common/SectionBendingAnalyticsHUD.tsx` — Floating bending curve & cross-section stress inspector
+  - `src/components/common/GcodePreviewOverlayHUD.tsx` — Floating 3-axis G-code & cutting simulation HUD
+  - `src/components/common/LocalFabricationAssistantHUD.tsx` — Offline zero-API-key woodcraft & CNC advisor HUD
+  - `src/components/common/SectionBendingAnalyticsHUD.tsx` — Floating bending curve, grain-angle & cross-section stress inspector
   - `src/components/common/ActionHistoryTreeHUD.tsx` — Transparent floating branching history tree
 
 ---
@@ -202,4 +223,4 @@ npm start
 ## Contributing
 Pull requests, new hardwood species benchmarks, GRBL/LinuxCNC/Masso post-processor modules, STL/STEP exporters, and UX refinements are warmly welcome under the **MIT License**.
 
-For collaborations, educational partnerships, or custom industrial CAD/CAM deployments, contact **`bioarchitecturestudio@gmail.com`** or use the in-app **Request Premium Service** form.
+For collaborations, educational partnerships, or custom industrial CAD/CAM deployments of **SpoonGym — Generative spoon generator**, use the in-app **Request Premium Service** form or open an issue on GitHub.

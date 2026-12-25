@@ -119,7 +119,7 @@ export function exportDesignToSvg(design: DesignState, includeDimensions = false
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <!--
-  Spoon Generator Digital Product Export
+  SpoonGym — Generative spoon generator Export
   Design ID: ${id}
   Version: v${version}
   Name: ${name}
@@ -134,7 +134,7 @@ export function exportDesignToSvg(design: DesignState, includeDimensions = false
      height="${heightMm.toFixed(2)}mm" 
      style="background-color: transparent;">
   <title>${name} [${id}]</title>
-  <desc>Spoon Generator Vector Manufacturing Geometry</desc>
+  <desc>SpoonGym Generative Spoon Manufacturing Geometry</desc>
   <defs>
     <linearGradient id="spoonWoodGradient" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#b45309" />
@@ -249,11 +249,11 @@ export async function generateManufacturingZip(design: DesignState): Promise<Blo
     customerMetadata: design.customerMetadata,
     designStats: design.designStats,
     exportedAt: new Date().toISOString(),
-    generator: "Spoon Generator Digital Atelier v1.0",
+    generator: "SpoonGym — Generative spoon generator v1.0",
   };
 
   const readme = `=====================================================
-SPOON GENERATOR — DIGITAL MANUFACTURING PACKAGE
+SPOONGYM — GENERATIVE SPOON GENERATOR PACKAGE
 =====================================================
 Design ID: ${design.id}
 Version: v${design.version}

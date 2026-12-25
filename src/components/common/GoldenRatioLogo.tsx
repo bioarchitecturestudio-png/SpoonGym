@@ -2,114 +2,94 @@ import React from "react";
 
 interface GoldenRatioLogoProps {
   variant?: "compact" | "badge" | "full" | "iconOnly";
+  tone?: "dark" | "light" | "mineral";
   className?: string;
 }
 
+/**
+ * Minimalist architectural emblem for SpoonGym — Generative spoon generator.
+ * Pure vector geometry (no blur aura, no pulsating dots, zero external assets).
+ */
 export const GoldenRatioLogo: React.FC<GoldenRatioLogoProps> = ({
   variant = "badge",
+  tone = "dark",
   className = "",
 }) => {
   const isLarge = variant === "full";
   const isSmall = variant === "compact" || variant === "iconOnly";
 
+  const strokePrimary =
+    tone === "light" ? "#1e293b" : tone === "mineral" ? "#3b312d" : "#f5efe9";
+  const strokeTerracotta =
+    tone === "light" ? "#9b5b47" : tone === "mineral" ? "#8a5241" : "#d0927b";
+  const ringStroke =
+    tone === "light" ? "rgba(15,23,42,0.18)" : tone === "mineral" ? "rgba(59,49,45,0.22)" : "rgba(245,239,233,0.22)";
+  const textPrimary =
+    tone === "light" ? "text-slate-900" : tone === "mineral" ? "text-[#2d2522]" : "text-[#f5efe9]";
+  const textMuted =
+    tone === "light" ? "text-slate-500" : tone === "mineral" ? "text-[#7a6b63]" : "text-[#b6a69c]";
+
   return (
     <div
-      id="woodcraft-brand-logo-container"
+      id="spoongym-brand-logo"
       className={`relative flex items-center select-none ${className}`}
     >
-      {/* SVG Artisan Utensil Emblem - Enlarged Bold Craft Size */}
-      <div className="relative flex items-center justify-center">
-        {/* Ambient Radial Warm Amber Aura */}
-        <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-amber-500/30 via-yellow-400/40 to-amber-600/30 blur-md opacity-80" />
+      <svg
+        viewBox="0 0 64 64"
+        className={`${
+          isSmall ? "w-7 h-7" : isLarge ? "w-14 h-14" : "w-8 h-8"
+        } shrink-0`}
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        {/* Minimalist golden-ratio caliper outer frame */}
+        <circle cx="32" cy="32" r="28" stroke={ringStroke} strokeWidth="1.2" />
+        <circle cx="32" cy="32" r="19" stroke={strokeTerracotta} strokeWidth="0.9" strokeOpacity="0.45" />
+        {/* Hairline registration crosshairs */}
+        <line x1="32" y1="2" x2="32" y2="8" stroke={strokeTerracotta} strokeWidth="1" strokeOpacity="0.7" />
+        <line x1="32" y1="56" x2="32" y2="62" stroke={strokeTerracotta} strokeWidth="1" strokeOpacity="0.7" />
+        <line x1="2" y1="32" x2="8" y2="32" stroke={ringStroke} strokeWidth="1" />
+        <line x1="56" y1="32" x2="62" y2="32" stroke={ringStroke} strokeWidth="1" />
 
-        <svg
-          viewBox="0 0 100 100"
-          className={`${
-            isSmall
-              ? "w-9 h-9"
-              : isLarge
-              ? "w-16 h-16"
-              : "w-13 h-13 sm:w-14 sm:h-14"
-          } relative z-10 transition-transform duration-300 hover:scale-105 filter drop-shadow-[0_4px_12px_rgba(245,158,11,0.5)]`}
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <defs>
-            {/* Rich Amber Woodgrain Gradient */}
-            <linearGradient id="woodGradMain" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#FEF3C7" />
-              <stop offset="25%" stopColor="#FDE68A" />
-              <stop offset="60%" stopColor="#F59E0B" />
-              <stop offset="100%" stopColor="#B45309" />
-            </linearGradient>
+        {/* Architectural spoon silhouette (tapered C1 bowl + spine) */}
+        <path
+          d="M 32 10
+             C 40.5 10, 42.5 19, 41 26.5
+             C 39.8 31.8, 35.4 34.4, 34.6 38.2
+             L 35.4 51.5
+             C 35.5 54, 33.8 55, 32 55
+             C 30.2 55, 28.5 54, 28.6 51.5
+             L 29.4 38.2
+             C 28.6 34.4, 24.2 31.8, 23 26.5
+             C 21.5 19, 23.5 10, 32 10 Z"
+          fill={strokeTerracotta}
+          fillOpacity="0.16"
+          stroke={strokePrimary}
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
 
-            <radialGradient id="centerHeartGrad" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#FEF3C7" stopOpacity="0.95" />
-              <stop offset="50%" stopColor="#F59E0B" stopOpacity="0.6" />
-              <stop offset="100%" stopColor="#78350F" stopOpacity="0.1" />
-            </radialGradient>
-          </defs>
+        {/* Inner bowl concavity contour arc */}
+        <path
+          d="M 27.6 19.5 C 27.6 14.8, 36.4 14.8, 36.4 19.5 C 36.4 24.8, 34.4 29.2, 32 30.8 C 29.6 29.2, 27.6 24.8, 27.6 19.5 Z"
+          stroke={strokeTerracotta}
+          strokeWidth="1.15"
+        />
 
-          {/* Exterior Artisan Caliper Rings */}
-          <circle cx="50" cy="50" r="46" className="stroke-amber-500/50" strokeWidth="1.6" strokeDasharray="4 3" />
-          <circle cx="50" cy="50" r="32" className="stroke-amber-400/40" strokeWidth="1.2" />
-          <circle cx="50" cy="50" r="14" fill="url(#centerHeartGrad)" className="stroke-amber-300/70" strokeWidth="1.2" />
+        {/* Registration pin hole at handle tail */}
+        <circle cx="32" cy="50.5" r="1.5" stroke={strokePrimary} strokeWidth="1.1" />
+      </svg>
 
-          {/* Sculpted Spoon Bowl Profile */}
-          <ellipse
-            cx="50"
-            cy="32"
-            rx="14"
-            ry="20"
-            fill="url(#woodGradMain)"
-            fillOpacity="0.4"
-            stroke="url(#woodGradMain)"
-            strokeWidth="2.2"
-          />
-
-          {/* Deep Bowl Ridge & Specular Highlight */}
-          <path
-            d="M 44 24 C 44 16, 56 16, 56 24 C 56 34, 53 43, 50 48"
-            stroke="#FEF3C7"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeOpacity="0.9"
-          />
-
-          {/* Ergonomic Hand-Carved Spoon Handle with Flare */}
-          <path
-            d="M 47 48 
-               C 47 56, 44 68, 45 80 
-               C 46 88, 54 88, 55 80 
-               C 56 68, 53 56, 53 48 Z"
-            fill="url(#woodGradMain)"
-            fillOpacity="0.55"
-            stroke="url(#woodGradMain)"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-
-          {/* Tail Perforation Circle */}
-          <circle cx="50" cy="78" r="3.2" fill="#0c0a09" stroke="#FEF3C7" strokeWidth="1.2" />
-
-          {/* Center Precision Node */}
-          <circle cx="50" cy="48" r="2.5" fill="#FEF3C7" className="animate-pulse" />
-        </svg>
-      </div>
-
-      {/* Enlarged Brand Typography */}
       {variant !== "iconOnly" && (
-        <div className="flex flex-col ml-3 text-left leading-none">
-          <div className="flex items-center gap-1.5">
-            <span className="font-sans font-black text-base sm:text-lg text-white tracking-wider">
-              WoodCraft
-            </span>
-            <span className="bg-amber-500/20 border border-amber-500/50 text-amber-300 font-mono text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">
-              Atelier
+        <div className="flex flex-col ml-2 text-left leading-none">
+          <div className="flex items-baseline gap-1.5">
+            <span className={`font-sans font-bold tracking-[0.1em] uppercase ${textPrimary} ${isLarge ? "text-base" : "text-[11.5px]"}`}>
+              SpoonGym
             </span>
           </div>
-          <span className="text-[10px] text-slate-400 font-mono tracking-wider mt-0.5 uppercase">
-            Spoon Generator
+          <span className={`font-mono uppercase tracking-[0.14em] mt-0.5 ${textMuted} ${isLarge ? "text-[9px]" : "text-[7px]"}`}>
+            Generative spoon generator
           </span>
         </div>
       )}

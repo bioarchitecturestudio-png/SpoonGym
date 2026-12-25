@@ -2,8 +2,8 @@ import { Language, TranslationDictionary } from "../types/i18n";
 
 export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
   en: {
-    appTitle: "SPOON GENERATOR",
-    systemSubtitle: "Parametric Utensil & Digital Fabrication Studio",
+    appTitle: "SPOONGYM",
+    systemSubtitle: "Generative spoon generator",
     version: "v2.6 CAD/CAM",
     presets: "Presets",
     generator: "Generator 2D / 2.5D",
@@ -134,8 +134,8 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     pipelineNodeDelivery: "Global Express Delivery",
   },
   es: {
-    appTitle: "GENERADOR DE CUCHARAS",
-    systemSubtitle: "Estudio Paramétrico de Utensilios y Fabricación Digital",
+    appTitle: "SPOONGYM",
+    systemSubtitle: "Generador generativo de cucharas",
     version: "v2.6 CAD/CAM",
     presets: "Preajustes",
     generator: "Generador 2D / 2.5D",

@@ -137,7 +137,7 @@ export function AuthModal({ isOpen, onClose, defaultMode = "login" }: AuthModalP
               {isAuthenticated
                 ? "Account & Security"
                 : mode === "login"
-                ? "Sign in to Spoon Generator"
+                ? "Sign in to SpoonGym"
                 : mode === "register"
                 ? "Create an Account"
                 : "Verify Your Email"}

@@ -142,10 +142,10 @@ export const TutorialMenuModal: React.FC<TutorialMenuModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-black font-sans tracking-wide text-white">
-                  Spoon Generator
+                  SpoonGym
                 </h2>
                 <span className="bg-amber-400/15 border border-amber-400/40 text-amber-300 font-mono text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  Interactive Studio Guide
+                  Generative spoon generator
                 </span>
               </div>
               <p className="text-xs text-stone-400 font-mono">
@@ -1025,7 +1025,7 @@ export const TutorialMenuModal: React.FC<TutorialMenuModalProps> = ({
         <div className="px-6 py-3 border-t border-stone-800 bg-[#161619] flex items-center justify-between text-xs font-mono text-stone-400 shrink-0">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-            <span>SPOON GENERATOR CAD/CAM ENGINE</span>
+            <span>SPOONGYM — GENERATIVE SPOON GENERATOR ENGINE</span>
           </div>
 
           <div className="flex items-center gap-3">

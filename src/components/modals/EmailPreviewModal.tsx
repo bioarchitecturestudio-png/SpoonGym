@@ -20,7 +20,7 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
 
   const facility = quote ? getFacilityById(quote.selectedFacilityId) : null;
 
-  const toAddress = emailData?.to || quote?.customer.email || "client@culinary-group.com";
+  const toAddress = emailData?.to || quote?.customer.email || "recipient@local.studio";
   const subject = emailData?.subject || `[CONFIRMED] Manufacturing Order ${quote?.id || "QUO-9912"} Received`;
   const timestamp = new Date().toLocaleString();
 
@@ -54,7 +54,7 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
         <div className="p-4 bg-[#0F0F0F] border-b border-[#262626] text-xs font-mono space-y-1.5">
           <div className="flex">
             <span className="text-[#737373] w-16">FROM:</span>
-            <span className="text-[#FF4D00] font-bold">orders@spoongenerator.com (Spoon Generator Manufacturing)</span>
+            <span className="text-[#FF4D00] font-bold">dispatch@local.studio (Local Fabrication Studio)</span>
           </div>
           <div className="flex">
             <span className="text-[#737373] w-16">TO:</span>
@@ -62,7 +62,7 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
           </div>
           <div className="flex">
             <span className="text-[#737373] w-16">CC:</span>
-            <span className="text-[#A0A0A0]">contacto@safker.com.mx (SAFKER Soluciones Dispatch)</span>
+            <span className="text-[#A0A0A0]">workshop@local.studio (Local Shop Archive)</span>
           </div>
           <div className="flex">
             <span className="text-[#737373] w-16">SUBJECT:</span>
@@ -80,7 +80,7 @@ export const EmailPreviewModal: React.FC<EmailPreviewModalProps> = ({
             Dear <strong className="text-[#F5F5F5] uppercase">{quote?.customer.fullName || "Customer"}</strong>,
           </p>
           <p>
-            Thank you for ordering with <strong className="text-[#F5F5F5]">Spoon Generator</strong>. We have received your custom parametric utensil design specification (ID: <span className="font-mono text-[#FF4D00] font-bold">{quote?.designId || "SPN-2026-1042"}</span>) and initialized production routing.
+            Thank you for ordering with <strong className="text-[#F5F5F5]">SpoonGym</strong>. We have received your custom parametric utensil design specification (ID: <span className="font-mono text-[#FF4D00] font-bold">{quote?.designId || "SPN-2026-1042"}</span>) and initialized production routing.
           </p>
 
           <div className="p-3.5 bg-[#0F0F0F] rounded border border-[#262626] space-y-1.5 font-mono">

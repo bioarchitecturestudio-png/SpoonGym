@@ -4,7 +4,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import {
   DesignState,
+  GrowthExpansionZone,
   PatternVisualStyle,
+  RemeshMode,
   SubdividingPlane,
   SurfacePatternMode,
   SurfacePatternZone,
@@ -12,7 +14,10 @@ import {
 } from "../../types/design";
 import {
   buildFastSculptSpoonMesh,
+  computeDensityStep,
+  computeRefinedTopologyConfig,
   getDefaultSculptState,
+  MESH_DENSITY_BOUNDS,
 } from "../../geometry/sculptMeshEngine";
 import {
   generateSurfacePatterns,
@@ -58,13 +63,76 @@ import {
 } from "../../geometry/stressHeatmap3D";
 import { SectionBendingAnalyticsHUD } from "../common/SectionBendingAnalyticsHUD";
 import {
+  computeStructuralOptimization,
+  DEFAULT_OPTIMIZER_CONFIG,
+  SPOON_USE_CASES,
+  StructuralOptimizerConfig,
+} from "../../analysis/structuralOptimizer";
+import { downloadTechnicalDossierPdf } from "../../export/technicalDossierPdf";
+import {
   buildProgressiveCncPath3D,
   CncCalculatorInput,
   computeCncMachining,
   DEFAULT_CNC_CALC_INPUT,
 } from "../../analysis/cncMachiningCalculator";
-import { StructuralWoodId } from "../../materials/woodStructuralDataset";
+import { getWoodStructuralRecord, StructuralWoodId } from "../../materials/woodStructuralDataset";
 import { CncWoodcraftHUD } from "../common/CncWoodcraftHUD";
+import {
+  createGrainFlowOverlayGroup,
+  evaluateHankinsonStrength,
+} from "../../geometry/grainFlow3D";
+import {
+  download3mfFile,
+  downloadBinaryStl,
+  downloadCncShopPackZip,
+  downloadObjFile,
+  ExportMeshStats,
+  inspectExportMeshStats,
+} from "../../export/mesh3DExportEngine";
+import { Export3DShopPackModal } from "../common/Export3DShopPackModal";
+import { WhatsNewModal } from "../common/WhatsNewModal";
+import { GoldenRatioLogo } from "../common/GoldenRatioLogo";
+import { sanitizePlainText } from "../../utils/securitySanitizer";
+import { createTopoMeshOverlayGroup } from "../../geometry/topoMeshOverlay3D";
+import {
+  AdvisorRecommendation,
+  LocalAdvisorInput,
+  runLocalFabricationAdvisor,
+} from "../../analysis/localFabricationAdvisor";
+import { LocalFabricationAssistantHUD } from "../common/LocalFabricationAssistantHUD";
+import {
+  buildGcodeToolpathProgram,
+  DEFAULT_GCODE_PASS_VISIBILITY,
+  GcodePassVisibility,
+  GcodeSequence,
+} from "../../analysis/gcodeToolpathEngine";
+import {
+  createGcodePreview3DGroup,
+  GcodePreviewHandles,
+  updateGcodePreviewProgress,
+} from "../../geometry/gcodePreview3D";
+import { GcodePreviewOverlayHUD } from "../common/GcodePreviewOverlayHUD";
+import {
+  applyCuttingStockStyle,
+  createCuttingSim3DGroup,
+  CuttingSimHandles,
+  CuttingSimStats,
+  CuttingStockStyle,
+  disposeCuttingSimHandles,
+  stepCuttingSimChips,
+  updateCuttingSimProgress,
+} from "../../geometry/cncCuttingSim3D";
+import {
+  AnnotationCategory,
+  buildDefaultSpoonAnnotations,
+  computeSpoonFabricationMetrics,
+  SpoonAnnotation3D,
+  SpoonFabricationMetrics,
+} from "../../analysis/spoonFabricationMetrics";
+import {
+  Annotations3DOverlay,
+  ProjectedAnnotation,
+} from "../common/Annotations3DOverlay";
 import {
   Move,
   Scissors,
@@ -80,6 +148,11 @@ import {
   Layers,
   Minimize2,
   Activity,
+  Play,
+  Pause,
+  Grid3x3,
+  Minus,
+  Sparkles,
 } from "lucide-react";
 
 interface ThreeDStudioViewportProps {
@@ -142,6 +215,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     resetSculptState,
     updateSurfacePattern,
     randomizePatternSeed,
+    updateParametersBatch,
     setPdfModalOpen,
   } = useDesignStore();
 
@@ -151,6 +225,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
+  const gcodeGroupRef = useRef<THREE.Group | null>(null);
+  const gcodeHandlesRef = useRef<GcodePreviewHandles | null>(null);
+  const gcodeRafRef = useRef<number | null>(null);
+  const cuttingSimGroupRef = useRef<THREE.Group | null>(null);
+  const cuttingSimHandlesRef = useRef<CuttingSimHandles | null>(null);
+  const cuttingChipRafRef = useRef<number | null>(null);
   const stageGroupRef = useRef<THREE.Group | null>(null);
   const stageMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const shadowMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
@@ -193,9 +273,48 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [showPoints, setShowPoints] = useState(false);
   const [showCutter, setShowCutter] = useState(false);
   const [dockOpen, setDockOpen] = useState(false);
-  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes">("render");
+  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes" | "remesh">("render");
   const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
   const [stressConfig, setStressConfig] = useState<StressSimulationConfig>(DEFAULT_STRESS_CONFIG);
+
+  // Differential Growth Live Animation State
+  const [growthPlaying, setGrowthPlaying] = useState(false);
+
+  // 3D Annotations & Live Fabrication Metrics State
+  const [showAnnotations, setShowAnnotations] = useState(false);
+  const [annotationCatFilter, setAnnotationCatFilter] = useState<Record<AnnotationCategory, boolean>>({
+    geometry: true,
+    material: true,
+    fabrication: true,
+    custom: true,
+  });
+  const [customAnnotations, setCustomAnnotations] = useState<SpoonAnnotation3D[]>([]);
+  const [projectedAnnotations, setProjectedAnnotations] = useState<ProjectedAnnotation[]>([]);
+  const [fabMetrics, setFabMetrics] = useState<SpoonFabricationMetrics>(() =>
+    computeSpoonFabricationMetrics(null, design.parameters, "wood_walnut", null)
+  );
+  const [meshStats, setMeshStats] = useState({
+    vertices: 0,
+    triangles: 0,
+    edges: 0,
+    mode: "uniform" as RemeshMode,
+    segmentsX: 96,
+    segmentsRadial: 44,
+    smoothPasses: 0,
+    avgEdgeMm: 0,
+    quadAspectScore: 0,
+    densityTier: "Std" as "Draft" | "Low" | "Std" | "High" | "Ultra",
+  });
+  const spoonBboxRef = useRef<{ minX: number; maxX: number; minY: number; maxY: number; maxZ: number } | null>(null);
+  const activeSpoonGeoRef = useRef<THREE.BufferGeometry | null>(null);
+  const activePatternReliefGeosRef = useRef<THREE.BufferGeometry[]>([]);
+  const [exportMeshStats, setExportMeshStats] = useState<ExportMeshStats>({
+    vertices: 0,
+    triangles: 0,
+    bboxMm: { l: 0, w: 0, h: 0 },
+  });
+  const projVecRef = useRef(new THREE.Vector3());
+  const projectAnnotationsRef = useRef<(() => void) | null>(null);
 
   const opticalMatsRef = useRef<THREE.ShaderMaterial[]>([]);
   const acrylicShellMatsRef = useRef<{
@@ -217,7 +336,35 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     return computeStressSimulation(design, stressConfig);
   }, [reviewMode, design, stressConfig]);
 
+  const [optConfig, setOptConfig] = useState<StructuralOptimizerConfig>(DEFAULT_OPTIMIZER_CONFIG);
+  const updateOptConfig = useCallback((patch: Partial<StructuralOptimizerConfig>) => {
+    setOptConfig((prev) => ({ ...prev, ...patch }));
+    if (patch.useCase) {
+      const uc = SPOON_USE_CASES[patch.useCase];
+      if (uc) {
+        setStressConfig((prev) => ({
+          ...prev,
+          loadN: uc.typicalLoadN,
+          targetSafetyFactor: uc.targetSafetyFactor,
+        }));
+      }
+    }
+  }, []);
+
+  const optimizationResult = useMemo(() => {
+    if (reviewMode !== "stress") return null;
+    return computeStructuralOptimization(design, stressConfig, optConfig);
+  }, [reviewMode, design, stressConfig, optConfig]);
+
+  const handleApplyOptimization = useCallback(() => {
+    const res = optimizationResult || computeStructuralOptimization(design, stressConfig, optConfig);
+    updateParametersBatch(res.optimizedParams);
+  }, [optimizationResult, design, stressConfig, optConfig, updateParametersBatch]);
+
   const [showCncPanel, setShowCncPanel] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [showWhatsNewModal, setShowWhatsNewModal] = useState(false);
+  const [showLocalAdvisor, setShowLocalAdvisor] = useState(false);
   const [cncInput, setCncInput] = useState<CncCalculatorInput>(() => {
     const r = design.displaySettings.renderStyle;
     const isWood = r && r !== "technical";
@@ -244,6 +391,91 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     () => computeCncMachining(cncInput, design.parameters),
     [cncInput, design.parameters]
   );
+
+  const handleExportTechnicalPdf = useCallback(() => {
+    let snapshotDataUrl: string | null = null;
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (renderer && scene && camera) {
+      try {
+        renderer.render(scene, camera);
+        snapshotDataUrl = renderer.domElement.toDataURL("image/png");
+      } catch {
+        snapshotDataUrl = null;
+      }
+    }
+    const simNow = stressSim || computeStressSimulation(design, stressConfig);
+    const optNow = optimizationResult || computeStructuralOptimization(design, stressConfig, optConfig);
+    downloadTechnicalDossierPdf({
+      design,
+      stressConfig,
+      stressSim: simNow,
+      optimization: optNow,
+      fabMetrics,
+      cncInput,
+      cncResult,
+      viewportSnapshotDataUrl: snapshotDataUrl,
+    });
+  }, [
+    design,
+    stressConfig,
+    stressSim,
+    optConfig,
+    optimizationResult,
+    fabMetrics,
+    cncInput,
+    cncResult,
+  ]);
+
+  // Interactive 3-Axis CNC G-Code Toolpath Preview State
+  const [showGcodePreview, setShowGcodePreview] = useState(false);
+  const [gcodeSequence, setGcodeSequence] = useState<GcodeSequence>("A");
+  const [gcodeVisibility, setGcodeVisibility] = useState<GcodePassVisibility>(
+    DEFAULT_GCODE_PASS_VISIBILITY
+  );
+  const [gcodePlaying, setGcodePlaying] = useState(false);
+  const [gcodeSpeed, setGcodeSpeed] = useState<1 | 4 | 12>(4);
+  const [gcodeIndex, setGcodeIndex] = useState<number>(0);
+  const [cuttingSimEnabled, setCuttingSimEnabled] = useState<boolean>(true);
+  const [cuttingStockStyle, setCuttingStockStyle] = useState<CuttingStockStyle>("xray");
+  const [cuttingShowChips, setCuttingShowChips] = useState<boolean>(true);
+  const [cuttingStats, setCuttingStats] = useState<CuttingSimStats | null>(null);
+  const [spoonMidX, setSpoonMidX] = useState<number>((design.parameters.overallLength || 220) * 0.5);
+  const gcodeIndexRef = useRef(0);
+  gcodeIndexRef.current = gcodeIndex;
+  const gcodePlayingRef = useRef(false);
+  gcodePlayingRef.current = gcodePlaying;
+  const cuttingShowChipsRef = useRef(true);
+  cuttingShowChipsRef.current = cuttingShowChips;
+  const cuttingStockStyleRef = useRef<CuttingStockStyle>("xray");
+  cuttingStockStyleRef.current = cuttingStockStyle;
+
+  const gcodeProgram = useMemo(() => {
+    if (!showGcodePreview) return null;
+    return buildGcodeToolpathProgram(
+      design.parameters,
+      design.topGeometry,
+      cncInput,
+      cncResult,
+      gcodeSequence,
+      spoonMidX
+    );
+  }, [showGcodePreview, design.parameters, design.topGeometry, cncInput, cncResult, gcodeSequence, spoonMidX]);
+
+  // Reset playback cursor cleanly whenever program changes length or closes
+  useEffect(() => {
+    if (!gcodeProgram) {
+      setGcodePlaying(false);
+      setGcodeIndex(0);
+      return;
+    }
+    setGcodeIndex((prev) =>
+      prev === 0
+        ? Math.max(0, Math.round(gcodeProgram.moves.length * 0.35))
+        : Math.min(prev, Math.max(0, gcodeProgram.moves.length - 1))
+    );
+  }, [gcodeProgram]);
 
   const isLightStage = resolveIsLightStage(reviewMode, backdropMode);
   const isXrayMode = reviewMode === "xray_scan";
@@ -312,6 +544,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       if (controls) controls.update();
       if (renderer && scene && camera) {
         renderer.render(scene, camera);
+        projectAnnotationsRef.current?.();
       }
     });
   }, []);
@@ -474,7 +707,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     rendererRef.current = renderer;
 
-    mount.innerHTML = "";
+    mount.replaceChildren();
     mount.appendChild(renderer.domElement);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -544,6 +777,16 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     const contentGroup = new THREE.Group();
     scene.add(contentGroup);
     contentGroupRef.current = contentGroup;
+
+    const gcodeGroup = new THREE.Group();
+    gcodeGroup.name = "gcode_overlay_root";
+    scene.add(gcodeGroup);
+    gcodeGroupRef.current = gcodeGroup;
+
+    const cuttingSimGroup = new THREE.Group();
+    cuttingSimGroup.name = "cnc_cutting_sim_root";
+    scene.add(cuttingSimGroup);
+    cuttingSimGroupRef.current = cuttingSimGroup;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0, 0);
@@ -678,6 +921,21 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       envTarget.dispose();
       renderer.dispose();
       rendererRef.current = null;
+      if (gcodeRafRef.current !== null) {
+        cancelAnimationFrame(gcodeRafRef.current);
+        gcodeRafRef.current = null;
+      }
+      if (cuttingChipRafRef.current !== null) {
+        cancelAnimationFrame(cuttingChipRafRef.current);
+        cuttingChipRafRef.current = null;
+      }
+      if (cuttingSimHandlesRef.current) {
+        disposeCuttingSimHandles(cuttingSimHandlesRef.current);
+        cuttingSimHandlesRef.current = null;
+      }
+      cuttingSimGroupRef.current = null;
+      gcodeHandlesRef.current = null;
+      gcodeGroupRef.current = null;
       contentGroupRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
@@ -768,6 +1026,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     acrylicShellMatsRef.current = {};
 
     const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry);
+    setSpoonMidX((prev) => (Math.abs(meshData.midX - prev) > 0.05 ? meshData.midX : prev));
     const activeFinish = design.displaySettings.renderStyle || "wood_walnut";
     const palette = WOOD_FINISH_PALETTE[activeFinish] || WOOD_FINISH_PALETTE.wood_walnut;
     const patPalette = getPatternPalette(isLightStage, isXrayMode, isWarmMineral);
@@ -966,15 +1225,78 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       group.add(rimLine);
     }
 
+    // Optional Remesh / TopoMesh Visualization Overlay (Wireframe + Iso-Contours + Edge Seams)
+    if (
+      sculpt.remesh?.wireOverlay ||
+      sculpt.remesh?.topoOverlay ||
+      sculpt.remesh?.showEdgeSeam
+    ) {
+      const topoGroup = createTopoMeshOverlayGroup(meshData.geometry, {
+        bandCount: sculpt.remesh?.topoBandCount ?? 14,
+        showQuadFlow: Boolean(sculpt.remesh?.wireOverlay),
+        showEdgeSeam: Boolean(sculpt.remesh?.showEdgeSeam),
+        isLightStage,
+        isWarmMineral,
+      });
+      if (!sculpt.remesh?.topoOverlay) {
+        const isoChild = topoGroup.getObjectByName("topomesh_iso_contours");
+        if (isoChild) topoGroup.remove(isoChild);
+      }
+      group.add(topoGroup);
+    }
+
+    // Update live manifold volume, area, mass & remesh topology stats
+    setMeshStats(meshData.meshStats);
+    const activeWoodId = (cncInput.woodId || "wood_walnut") as StructuralWoodId;
+    setFabMetrics(
+      computeSpoonFabricationMetrics(meshData.geometry, design.parameters, activeWoodId, cncResult)
+    );
+    if (meshData.geometry.boundingBox) {
+      const bb = meshData.geometry.boundingBox;
+      spoonBboxRef.current = {
+        minX: bb.min.x,
+        maxX: bb.max.x,
+        minY: bb.min.y,
+        maxY: bb.max.y,
+        maxZ: Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)),
+      };
+    }
+
     // Optional Ghosted Concavity Cutter
     const concavity = design.parameters.spoonConcavity;
     if (showCutter && concavity?.enabled) {
       group.add(createGhostedCutter3DGroup(concavity, meshData.midX));
     }
 
+    // Capture live sculpted geometry & optional 3D pattern relief meshes for instant CAD/CAM export
+    activeSpoonGeoRef.current = meshData.geometry;
+    setExportMeshStats(inspectExportMeshStats(meshData.geometry));
+    activePatternReliefGeosRef.current = [];
+
     // Enhanced 3D Surface Pattern Visualization (merged single-draw-call ribbons / grooves / laser / dots)
     if (showPatterns && patternResult && patternCfg.enabled && patternCfg.mode !== "none") {
-      group.add(createPatternVisualizationGroup(patternResult, effectivePatternCfg, patPalette));
+      const pGroup = createPatternVisualizationGroup(patternResult, effectivePatternCfg, patPalette);
+      pGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry) {
+          activePatternReliefGeosRef.current.push((obj as THREE.Mesh).geometry);
+        }
+      });
+      group.add(pGroup);
+    }
+
+    // Live 3D Wood Grain Fiber Orientation Overlay (Hankinson bending strength preview)
+    if (stressConfig.showGrainFlow) {
+      const activeWood = getWoodStructuralRecord(cncInput.woodId || "wood_walnut");
+      group.add(
+        createGrainFlowOverlayGroup(
+          design.parameters,
+          design.topGeometry,
+          meshData.midX,
+          stressConfig.grainAngleDeg || 0,
+          activeWood,
+          isLightStage
+        )
+      );
     }
 
     // Optional 3D CNC Stock Block Wireframe + Registration Index Pins
@@ -1225,6 +1547,298 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     requestRender();
   }, [surfaceOpacity, ghostDepth, reviewMode, isWarmMineral, requestRender]);
 
+  // 5. Build / Dispose Decoupled 3-Axis G-Code Toolpath Overlay Group
+  useEffect(() => {
+    const root = gcodeGroupRef.current;
+    if (!root) return;
+
+    const geosToDispose = new Set<THREE.BufferGeometry>();
+    const matsToDispose = new Set<THREE.Material>();
+    while (root.children.length > 0) {
+      const child = root.children[0];
+      child.traverse((obj) => {
+        const g = (obj as THREE.Mesh).geometry;
+        if (g) geosToDispose.add(g);
+        const m = (obj as THREE.Mesh).material;
+        if (Array.isArray(m)) m.forEach((mm) => matsToDispose.add(mm));
+        else if (m) matsToDispose.add(m);
+      });
+      root.remove(child);
+    }
+    geosToDispose.forEach((g) => g.dispose());
+    matsToDispose.forEach((m) => m.dispose());
+    gcodeHandlesRef.current = null;
+
+    if (!showGcodePreview || !gcodeProgram) {
+      requestRender();
+      return;
+    }
+
+    const handles = createGcodePreview3DGroup(
+      gcodeProgram,
+      cncInput.toolType,
+      isLightStage,
+      isWarmMineral
+    );
+    root.add(handles.group);
+    gcodeHandlesRef.current = handles;
+
+    updateGcodePreviewProgress(
+      handles,
+      gcodeProgram,
+      gcodeIndexRef.current,
+      gcodeVisibility,
+      isLightStage,
+      isWarmMineral
+    );
+    requestRender();
+  }, [
+    sceneReadyTick,
+    showGcodePreview,
+    gcodeProgram,
+    cncInput.toolType,
+    isLightStage,
+    isWarmMineral,
+    requestRender,
+  ]);
+
+  // 6. O(log n) Live Scrubbing & Pass Filter Sync (zero geometry rebuild)
+  useEffect(() => {
+    const handles = gcodeHandlesRef.current;
+    if (!handles || !gcodeProgram) return;
+    updateGcodePreviewProgress(
+      handles,
+      gcodeProgram,
+      gcodeIndex,
+      gcodeVisibility,
+      isLightStage,
+      isWarmMineral
+    );
+    requestRender();
+  }, [gcodeIndex, gcodeVisibility, gcodeProgram, isLightStage, isWarmMineral, requestRender]);
+
+  // 7. Smooth Frame-Rate-Independent Toolpath Playback Loop
+  useEffect(() => {
+    if (!gcodePlaying || !showGcodePreview || !gcodeProgram) return;
+    const total = gcodeProgram.moves.length;
+    if (total < 2) {
+      setGcodePlaying(false);
+      return;
+    }
+
+    let lastTs = performance.now();
+    let floatIdx = gcodeIndexRef.current >= total - 1 ? 0 : gcodeIndexRef.current;
+    if (gcodeIndexRef.current >= total - 1) setGcodeIndex(0);
+
+    const stepFrame = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      // Smooth baseline speed scaled by 1× / 4× / 12× multiplier
+      floatIdx += dt * 16 * gcodeSpeed;
+      if (cuttingSimHandlesRef.current) {
+        stepCuttingSimChips(cuttingSimHandlesRef.current, dt);
+      }
+      if (floatIdx >= total - 1) {
+        setGcodeIndex(total - 1);
+        setGcodePlaying(false);
+        gcodeRafRef.current = null;
+        return;
+      }
+      setGcodeIndex(Math.round(floatIdx));
+      gcodeRafRef.current = requestAnimationFrame(stepFrame);
+    };
+    gcodeRafRef.current = requestAnimationFrame(stepFrame);
+
+    return () => {
+      if (gcodeRafRef.current !== null) {
+        cancelAnimationFrame(gcodeRafRef.current);
+        gcodeRafRef.current = null;
+      }
+    };
+  }, [gcodePlaying, gcodeSpeed, showGcodePreview, gcodeProgram]);
+
+  // 7b. Build / Dispose Decoupled 3D Wood-Removal Cutting Simulation Billet
+  useEffect(() => {
+    const root = cuttingSimGroupRef.current;
+    if (!root) return;
+
+    if (cuttingSimHandlesRef.current) {
+      root.remove(cuttingSimHandlesRef.current.group);
+      disposeCuttingSimHandles(cuttingSimHandlesRef.current);
+      cuttingSimHandlesRef.current = null;
+    }
+
+    if (!showGcodePreview || !cuttingSimEnabled || !gcodeProgram) {
+      setCuttingStats(null);
+      requestRender();
+      return;
+    }
+
+    const renderer = rendererRef.current;
+    const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
+    const handles = createCuttingSim3DGroup(
+      gcodeProgram,
+      cncInput.woodId || "wood_walnut",
+      cncInput.toolType,
+      cuttingStockStyleRef.current,
+      isLightStage,
+      isWarmMineral,
+      maxAniso
+    );
+    root.add(handles.group);
+    cuttingSimHandlesRef.current = handles;
+
+    const stats = updateCuttingSimProgress(
+      handles,
+      gcodeProgram,
+      gcodeIndexRef.current,
+      cuttingShowChipsRef.current,
+      gcodePlayingRef.current
+    );
+    setCuttingStats(stats);
+    requestRender();
+  }, [
+    sceneReadyTick,
+    showGcodePreview,
+    cuttingSimEnabled,
+    gcodeProgram,
+    cncInput.woodId,
+    cncInput.toolType,
+    isLightStage,
+    isWarmMineral,
+    requestRender,
+  ]);
+
+  // 7c. Update Stock Billet Display Style (Solid / X-Ray / Ghost) without geometry rebuild
+  useEffect(() => {
+    const handles = cuttingSimHandlesRef.current;
+    if (!handles) return;
+    applyCuttingStockStyle(handles, cuttingStockStyle, isLightStage, isWarmMineral);
+    requestRender();
+  }, [cuttingStockStyle, isLightStage, isWarmMineral, requestRender]);
+
+  // 7d. Incremental Cutting Simulation Material Removal Sync on Scrub / Playback
+  useEffect(() => {
+    const handles = cuttingSimHandlesRef.current;
+    if (!handles || !gcodeProgram || !cuttingSimEnabled || !showGcodePreview) return;
+    const stats = updateCuttingSimProgress(
+      handles,
+      gcodeProgram,
+      gcodeIndex,
+      cuttingShowChips,
+      gcodePlaying
+    );
+    setCuttingStats(stats);
+    requestRender();
+  }, [
+    gcodeIndex,
+    cuttingShowChips,
+    gcodePlaying,
+    gcodeProgram,
+    cuttingSimEnabled,
+    showGcodePreview,
+    requestRender,
+  ]);
+
+  // 7e. Let remaining flying wood chips settle cleanly when playback pauses
+  useEffect(() => {
+    if (gcodePlaying) {
+      if (cuttingChipRafRef.current !== null) {
+        cancelAnimationFrame(cuttingChipRafRef.current);
+        cuttingChipRafRef.current = null;
+      }
+      return;
+    }
+    const handles = cuttingSimHandlesRef.current;
+    if (!handles || !handles.chipsActive) return;
+
+    let lastTs = performance.now();
+    const drain = (now: number) => {
+      const h = cuttingSimHandlesRef.current;
+      if (!h) {
+        cuttingChipRafRef.current = null;
+        return;
+      }
+      const dt = Math.min(0.08, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      const alive = stepCuttingSimChips(h, dt);
+      requestRender();
+      if (alive) {
+        cuttingChipRafRef.current = requestAnimationFrame(drain);
+      } else {
+        cuttingChipRafRef.current = null;
+      }
+    };
+    cuttingChipRafRef.current = requestAnimationFrame(drain);
+
+    return () => {
+      if (cuttingChipRafRef.current !== null) {
+        cancelAnimationFrame(cuttingChipRafRef.current);
+        cuttingChipRafRef.current = null;
+      }
+    };
+  }, [gcodePlaying, requestRender]);
+
+  // 8. Live 3D-to-2D Architectural Annotation Projection (zero-GC vector reuse)
+  const allAnnotations = useMemo(() => {
+    const defaults = buildDefaultSpoonAnnotations(
+      fabMetrics,
+      design.parameters,
+      spoonBboxRef.current,
+      cncResult
+    );
+    return [...defaults, ...customAnnotations];
+  }, [fabMetrics, design.parameters, cncResult, customAnnotations]);
+
+  useEffect(() => {
+    if (!showAnnotations) {
+      projectAnnotationsRef.current = null;
+      return;
+    }
+    const doProject = () => {
+      const camera = cameraRef.current;
+      const mount = mountRef.current;
+      if (!camera || !mount) return;
+      const w = mount.clientWidth;
+      const h = mount.clientHeight;
+      if (w <= 0 || h <= 0) return;
+
+      const v = projVecRef.current;
+      const next: ProjectedAnnotation[] = allAnnotations.map((ann) => {
+        v.set(ann.anchor.x, ann.anchor.y, ann.anchor.z);
+        v.project(camera);
+        const visible = v.z >= -1 && v.z <= 1;
+        const ax = (v.x * 0.5 + 0.5) * w;
+        const ay = (-v.y * 0.5 + 0.5) * h;
+        const lx = Math.max(88, Math.min(w - 88, ax + ann.offsetPx.x));
+        const ly = Math.max(72, Math.min(h - 116, ay + ann.offsetPx.y));
+        return { annotation: ann, ax, ay, lx, ly, visible };
+      });
+      setProjectedAnnotations(next);
+    };
+    projectAnnotationsRef.current = doProject;
+    doProject();
+    return () => {
+      projectAnnotationsRef.current = null;
+    };
+  }, [showAnnotations, allAnnotations]);
+
+  // 9. Differential Growth Step Animation Timer
+  useEffect(() => {
+    if (!growthPlaying) return;
+    if (patternCfg.mode !== "differential_growth" && patternCfg.mode !== "hybrid") {
+      setGrowthPlaying(false);
+      return;
+    }
+    const maxSteps = Math.max(16, Math.min(60, patternCfg.growthMaxSteps ?? 44));
+    const timer = window.setInterval(() => {
+      const cur = designRef.current.parameters.surfacePattern?.growthIterations ?? 1;
+      const next = cur >= maxSteps ? 2 : cur + 1;
+      updateSurfacePattern({ growthIterations: next });
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [growthPlaying, patternCfg.mode, patternCfg.growthMaxSteps, updateSurfacePattern]);
+
   const setCameraPreset = (preset: "iso" | "top" | "side" | "front") => {
     stopIntroAnimation();
     applyHeroCameraPose(preset);
@@ -1280,6 +1894,14 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           </div>
         </div>
       )}
+
+      {/* Subtle Top-Left Minimalist BioArch Brand Mark */}
+      <div className="absolute top-3 left-3 z-20 pointer-events-none opacity-85 hidden sm:block">
+        <GoldenRatioLogo
+          variant="compact"
+          tone={isWarmMineral ? "mineral" : isLightStage ? "light" : "dark"}
+        />
+      </div>
 
       {/* Top-Center Minimal Camera & Sculpt Tool Bar */}
       <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 max-w-[calc(100vw-2rem)]">
@@ -1345,7 +1967,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
               if (reviewMode === "stress") {
                 setReviewMode("frosted_quartz");
               } else {
+                // Single active floating panel auto-arrange
                 setShowCncPanel(false);
+                setShowExportModal(false);
+                setShowWhatsNewModal(false);
+                setShowGcodePreview(false);
+                setGcodePlaying(false);
                 setReviewMode("stress");
                 updateStress({ showAnalyticsPanel: true });
                 setDockTab("stress");
@@ -1358,7 +1985,84 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             toggle: () => {
               setShowCncPanel((prev) => {
                 const next = !prev;
-                if (next) updateStress({ showAnalyticsPanel: false });
+                if (next) {
+                  updateStress({ showAnalyticsPanel: false });
+                  setShowExportModal(false);
+                  setShowWhatsNewModal(false);
+                }
+                return next;
+              });
+            },
+          },
+          {
+            label: "G-Code",
+            active: showGcodePreview,
+            toggle: () => {
+              setShowGcodePreview((prev) => {
+                const next = !prev;
+                if (next) {
+                  updateStress({ showAnalyticsPanel: false });
+                  setShowExportModal(false);
+                  setShowWhatsNewModal(false);
+                  setShowCncPanel(false);
+                  // Slightly lower opacity on solid wood/crystal so internal passes read clearly
+                  setSurfaceOpacity((op) => (op > 0.78 ? 0.52 : op));
+                } else {
+                  setGcodePlaying(false);
+                }
+                return next;
+              });
+            },
+          },
+          {
+            label: "Notes",
+            active: showAnnotations,
+            toggle: () => setShowAnnotations((v) => !v),
+          },
+          {
+            label: "Advisor",
+            active: showLocalAdvisor,
+            toggle: () => {
+              setShowLocalAdvisor((prev) => {
+                const next = !prev;
+                if (next) {
+                  setShowCncPanel(false);
+                  setShowExportModal(false);
+                  setShowWhatsNewModal(false);
+                  updateStress({ showAnalyticsPanel: false });
+                }
+                return next;
+              });
+            },
+          },
+          {
+            label: "Export",
+            active: showExportModal,
+            toggle: () => {
+              setShowExportModal((prev) => {
+                const next = !prev;
+                if (next) {
+                  setShowCncPanel(false);
+                  setShowLocalAdvisor(false);
+                  setShowWhatsNewModal(false);
+                  updateStress({ showAnalyticsPanel: false });
+                }
+                return next;
+              });
+            },
+          },
+          {
+            label: "v0.9",
+            active: showWhatsNewModal,
+            toggle: () => {
+              setShowWhatsNewModal((prev) => {
+                const next = !prev;
+                if (next) {
+                  setShowCncPanel(false);
+                  setShowLocalAdvisor(false);
+                  setShowExportModal(false);
+                  updateStress({ showAnalyticsPanel: false });
+                }
                 return next;
               });
             },
@@ -1403,6 +2107,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             {(
               [
                 { id: "patterns", label: "Patterns & CNC", icon: Layers },
+                { id: "remesh", label: "TopoMesh & Tabs", icon: Grid3x3 },
                 { id: "stress", label: "Stress & FEA", icon: Activity },
                 { id: "render", label: "Transparent Views", icon: SlidersHorizontal },
                 { id: "planes", label: "Subdiv Planes", icon: Scissors },
@@ -1722,8 +2427,559 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                     />
                   </label>
                 </div>
+
+                {/* Row 4: Animated Differential Growth Engine Controls */}
+                {(patternCfg.mode === "differential_growth" || patternCfg.mode === "hybrid") && (
+                  <div className={`pt-2 border-t space-y-2 ${hudDivider}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setGrowthPlaying((p) => !p)}
+                          className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase flex items-center gap-1 ${
+                            growthPlaying ? hudChipOn : hudChipOff
+                          }`}
+                          title="Animate differential growth expansion steps"
+                        >
+                          {growthPlaying ? (
+                            <Pause className="w-2.5 h-2.5" />
+                          ) : (
+                            <Play className="w-2.5 h-2.5" />
+                          )}
+                          <span>{growthPlaying ? "Pause Growth" : "Animate"}</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setGrowthPlaying(false);
+                            updateSurfacePattern({ growthIterations: 2 });
+                          }}
+                          className={`p-1 rounded border ${hudChipOff}`}
+                          title="Reset growth to seed ring"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className={`text-[8.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>
+                          Expand Zone
+                        </span>
+                        {(
+                          [
+                            { id: "auto", label: "Auto" },
+                            { id: "bowl_center", label: "Bowl Ctr" },
+                            { id: "bowl_rim", label: "Bowl Rim" },
+                            { id: "neck_bridge", label: "Neck" },
+                            { id: "handle_spine", label: "Handle" },
+                            { id: "dual_island", label: "Dual" },
+                          ] as Array<{ id: GrowthExpansionZone; label: string }>
+                        ).map((ez) => (
+                          <button
+                            key={ez.id}
+                            onClick={() => updateSurfacePattern({ growthExpansionZone: ez.id })}
+                            className={`px-1.5 py-0.5 rounded border text-[8.5px] font-bold uppercase ${
+                              (patternCfg.growthExpansionZone || "auto") === ez.id
+                                ? hudChipOn
+                                : hudChipOff
+                            }`}
+                          >
+                            {ez.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1.5">
+                      <label className="space-y-0.5">
+                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                          <span>GROWTH STEPS</span>
+                          <span className="tabular-nums font-bold">
+                            {patternCfg.growthIterations}/{patternCfg.growthMaxSteps ?? 44}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="1"
+                          max={patternCfg.growthMaxSteps ?? 44}
+                          step="1"
+                          value={Math.min(patternCfg.growthIterations, patternCfg.growthMaxSteps ?? 44)}
+                          onChange={(e) => {
+                            setGrowthPlaying(false);
+                            updateSurfacePattern({ growthIterations: parseInt(e.target.value, 10) });
+                          }}
+                          className={`w-full ${hudAccentRange}`}
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                          <span>MAX STEPS</span>
+                          <span className="tabular-nums font-bold">
+                            {patternCfg.growthMaxSteps ?? 44}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="16"
+                          max="60"
+                          step="2"
+                          value={patternCfg.growthMaxSteps ?? 44}
+                          onChange={(e) =>
+                            updateSurfacePattern({ growthMaxSteps: parseInt(e.target.value, 10) })
+                          }
+                          className={`w-full ${hudAccentRange}`}
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                          <span>DENSITY</span>
+                          <span className="tabular-nums font-bold">
+                            {patternCfg.growthDensity.toFixed(2)}×
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="2.0"
+                          step="0.05"
+                          value={patternCfg.growthDensity}
+                          onChange={(e) =>
+                            updateSurfacePattern({ growthDensity: parseFloat(e.target.value) })
+                          }
+                          className={`w-full ${hudAccentRange}`}
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                          <span>GROWTH RATE</span>
+                          <span className="tabular-nums font-bold">
+                            {(patternCfg.growthRate ?? 1.0).toFixed(2)}×
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.4"
+                          max="1.8"
+                          step="0.05"
+                          value={patternCfg.growthRate ?? 1.0}
+                          onChange={(e) =>
+                            updateSurfacePattern({ growthRate: parseFloat(e.target.value) })
+                          }
+                          className={`w-full ${hudAccentRange}`}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* TAB 1B: TOPOMESH, EDGE FILLET/CHAMFER & CNC PROFILING TABS */}
+            {dockTab === "remesh" && (() => {
+              const curR = sculpt.remesh ?? {
+                mode: "uniform" as RemeshMode,
+                segmentsX: 96,
+                segmentsRadial: 44,
+                smoothPasses: 0,
+                curvatureBias: 0.68,
+                preserveRim: true,
+                wireOverlay: false,
+                edgeProfile: "smooth" as const,
+                edgeBevelMm: 0,
+                topoOverlay: false,
+                topoBandCount: 14,
+                showEdgeSeam: false,
+              };
+              const patchRemesh = (patch: Partial<typeof curR>) =>
+                updateSculptState({ remesh: { ...curR, ...patch } });
+              const atMinDensity =
+                curR.segmentsX <= MESH_DENSITY_BOUNDS.minX &&
+                curR.segmentsRadial <= MESH_DENSITY_BOUNDS.minRadial;
+              const atMaxDensity =
+                curR.segmentsX >= MESH_DENSITY_BOUNDS.maxX &&
+                curR.segmentsRadial >= MESH_DENSITY_BOUNDS.maxRadial;
+              const handleStepDensity = (direction: "increase" | "decrease") => {
+                const next = computeDensityStep(curR, direction);
+                patchRemesh(next);
+              };
+              const handleRefineTopology = () => {
+                const refined = computeRefinedTopologyConfig(curR, design.parameters);
+                patchRemesh({
+                  ...refined,
+                  wireOverlay: true,
+                });
+              };
+              const curTabs = design.parameters.cncTabs ?? {
+                enabled: true,
+                count: 4,
+                widthMm: 6.5,
+                heightMm: 2.8,
+                style: "ramped_3d" as const,
+                offsetShiftPct: 0,
+              };
+              const patchTabs = (patch: Partial<typeof curTabs>) =>
+                updateParametersBatch({ cncTabs: { ...curTabs, ...patch } });
+
+              return (
+                <div className="space-y-2">
+                  {/* Row 0: Primary Density Step & One-Click Topology Refinement Strip */}
+                  <div className={`flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b ${hudDivider}`}>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        onClick={() => handleStepDensity("decrease")}
+                        disabled={atMinDensity}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${hudChipOff}`}
+                        title="Decrease mesh density ~25% while keeping quad flow balanced"
+                      >
+                        <Minus className="w-3 h-3" />
+                        <span>Density</span>
+                      </button>
+                      <button
+                        onClick={() => handleStepDensity("increase")}
+                        disabled={atMaxDensity}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${hudChipOff}`}
+                        title="Increase mesh density ~32% while keeping quad flow balanced"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Density</span>
+                      </button>
+                      <button
+                        onClick={handleRefineTopology}
+                        className={`flex items-center gap-1 px-2.5 py-0.5 rounded border text-[9.5px] font-bold uppercase transition-colors ${hudBtnActive}`}
+                        title="Optimize curvature-adaptive ring packing, balance quad aspect ratio, and apply rim-preserving Taubin fairing"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Refine Topology</span>
+                      </button>
+                      <button
+                        onClick={() => patchRemesh({ preserveRim: !(curR.preserveRim ?? true) })}
+                        className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${
+                          (curR.preserveRim ?? true) ? hudChipOn : hudChipOff
+                        }`}
+                        title="Protect chamfer/fillet rim bevel sharpness during topology fairing"
+                      >
+                        Rim Lock
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[9px] tabular-nums">
+                      <span className={`px-1.5 py-0.5 rounded border font-bold uppercase ${hudChipOff}`}>
+                        {meshStats.densityTier}
+                      </span>
+                      <span className={hudMuted}>
+                        {meshStats.triangles.toLocaleString()} tris
+                        {meshStats.avgEdgeMm > 0 ? ` · ${meshStats.avgEdgeMm}mm` : ""}
+                        {meshStats.quadAspectScore > 0 ? ` · Q${meshStats.quadAspectScore}%` : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Row 1: TopoMesh Mode, Visualization Overlays & Density Tier Presets */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          { id: "uniform", label: "Uniform" },
+                          { id: "adaptive", label: "Adaptive" },
+                          { id: "smooth_subdiv", label: "Fairing" },
+                        ] as Array<{ id: RemeshMode; label: string }>
+                      ).map((rm) => (
+                        <button
+                          key={rm.id}
+                          onClick={() =>
+                            patchRemesh({
+                              mode: rm.id,
+                              smoothPasses:
+                                rm.id === "smooth_subdiv"
+                                  ? Math.max(2, curR.smoothPasses ?? 2)
+                                  : curR.smoothPasses ?? 0,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase ${
+                            (curR.mode || "uniform") === rm.id ? hudBtnActive : hudChipOff
+                          }`}
+                        >
+                          {rm.label}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() => patchRemesh({ topoOverlay: !curR.topoOverlay })}
+                        className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase ${
+                          curR.topoOverlay ? hudChipOn : hudChipOff
+                        }`}
+                        title="Show triangle-plane elevation iso-contour rings"
+                      >
+                        TopoMesh
+                      </button>
+                      <button
+                        onClick={() => patchRemesh({ showEdgeSeam: !curR.showEdgeSeam })}
+                        className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase ${
+                          curR.showEdgeSeam ? hudChipOn : hudChipOff
+                        }`}
+                        title="Highlight rim fillet and chamfer creases"
+                      >
+                        Edges
+                      </button>
+                      <button
+                        onClick={() => patchRemesh({ wireOverlay: !curR.wireOverlay })}
+                        className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase ${
+                          curR.wireOverlay ? hudChipOn : hudChipOff
+                        }`}
+                        title="Display pure quad-flow topology lines"
+                      >
+                        Quad Wire
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1 text-[9px] tabular-nums">
+                      {(
+                        [
+                          { label: "Draft", sx: 48, sr: 22, sm: 0, mode: "uniform" as RemeshMode },
+                          { label: "Std", sx: 96, sr: 44, sm: 0, mode: "uniform" as RemeshMode },
+                          { label: "CNC High", sx: 144, sr: 58, sm: 2, mode: "adaptive" as RemeshMode },
+                          { label: "Ultra", sx: 212, sr: 80, sm: 3, mode: "adaptive" as RemeshMode },
+                        ]
+                      ).map((preset) => (
+                        <button
+                          key={preset.label}
+                          onClick={() =>
+                            patchRemesh({
+                              mode: preset.mode,
+                              segmentsX: preset.sx,
+                              segmentsRadial: preset.sr,
+                              smoothPasses: preset.sm,
+                            })
+                          }
+                          className={`px-1.5 py-0.5 rounded border text-[8.5px] font-bold uppercase ${
+                            curR.segmentsX === preset.sx && curR.segmentsRadial === preset.sr
+                              ? hudChipOn
+                              : hudChipOff
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Row 2: Density, Fairing, Curvature Bias & TopoMesh Iso-Bands */}
+                  <div className={`grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1.5 border-t ${hudDivider}`}>
+                    <label className="space-y-0.5">
+                      <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                        <span>U STATIONS</span>
+                        <span className="tabular-nums font-bold">{curR.segmentsX}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={MESH_DENSITY_BOUNDS.minX}
+                        max={MESH_DENSITY_BOUNDS.maxX}
+                        step="4"
+                        value={curR.segmentsX}
+                        onChange={(e) => patchRemesh({ segmentsX: parseInt(e.target.value, 10) })}
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                        <span>RADIAL RINGS</span>
+                        <span className="tabular-nums font-bold">{curR.segmentsRadial}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={MESH_DENSITY_BOUNDS.minRadial}
+                        max={MESH_DENSITY_BOUNDS.maxRadial}
+                        step="2"
+                        value={curR.segmentsRadial}
+                        onChange={(e) => patchRemesh({ segmentsRadial: parseInt(e.target.value, 10) })}
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                        <span>FAIRING</span>
+                        <span className="tabular-nums font-bold">{curR.smoothPasses}×</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={MESH_DENSITY_BOUNDS.minSmooth}
+                        max={MESH_DENSITY_BOUNDS.maxSmooth}
+                        step="1"
+                        value={curR.smoothPasses}
+                        onChange={(e) => patchRemesh({ smoothPasses: parseInt(e.target.value, 10) })}
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                        <span>CURV BIAS</span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round((curR.curvatureBias ?? 0.68) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={curR.curvatureBias ?? 0.68}
+                        onChange={(e) =>
+                          patchRemesh({
+                            mode: "adaptive",
+                            curvatureBias: parseFloat(e.target.value),
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className={`flex justify-between text-[9px] ${hudMuted}`}>
+                        <span>ISO BANDS</span>
+                        <span className="tabular-nums font-bold">{curR.topoBandCount ?? 14}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="6"
+                        max="24"
+                        step="2"
+                        value={curR.topoBandCount ?? 14}
+                        onChange={(e) =>
+                          patchRemesh({
+                            topoBandCount: parseInt(e.target.value, 10),
+                            topoOverlay: true,
+                          })
+                        }
+                        className={`w-full ${hudAccentRange}`}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Row 3: Mesh Edge Fillet / Chamfer & CNC Profiling Tabs */}
+                  <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 pt-1.5 border-t ${hudDivider}`}>
+                    {/* Edge Fillet / Chamfer Control */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-[9px] uppercase font-bold ${hudMuted}`}>Edge</span>
+                      {(
+                        [
+                          { id: "smooth", label: "Smooth" },
+                          { id: "fillet", label: "Fillet" },
+                          { id: "chamfer", label: "Chamfer" },
+                        ] as const
+                      ).map((ep) => (
+                        <button
+                          key={ep.id}
+                          onClick={() =>
+                            patchRemesh({
+                              edgeProfile: ep.id,
+                              edgeBevelMm:
+                                ep.id === "smooth" ? 0 : Math.max(1.2, curR.edgeBevelMm ?? 1.4),
+                            })
+                          }
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${
+                            (curR.edgeProfile || "smooth") === ep.id ? hudChipOn : hudChipOff
+                          }`}
+                        >
+                          {ep.label}
+                        </button>
+                      ))}
+                      <label className="flex items-center gap-1.5 flex-1 min-w-[110px]">
+                        <input
+                          type="range"
+                          min="0"
+                          max="4"
+                          step="0.2"
+                          value={curR.edgeBevelMm ?? 0}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            patchRemesh({
+                              edgeBevelMm: val,
+                              edgeProfile:
+                                val > 0 && (curR.edgeProfile || "smooth") === "smooth"
+                                  ? "fillet"
+                                  : curR.edgeProfile,
+                            });
+                          }}
+                          className={`w-full ${hudAccentRange}`}
+                        />
+                        <span className="text-[9px] tabular-nums font-bold w-10 text-right">
+                          {(curR.edgeBevelMm ?? 0).toFixed(1)}mm
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* CNC Profiling Holding Tabs */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        onClick={() => patchTabs({ enabled: !curTabs.enabled })}
+                        className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${
+                          curTabs.enabled ? hudChipOn : hudChipOff
+                        }`}
+                      >
+                        Tabs {curTabs.enabled ? "On" : "Off"}
+                      </button>
+                      <button
+                        onClick={() =>
+                          patchTabs({
+                            style: curTabs.style === "ramped_3d" ? "rectangular" : "ramped_3d",
+                          })
+                        }
+                        className={`px-1.5 py-0.5 rounded border text-[8.5px] font-bold uppercase ${hudChipOff}`}
+                      >
+                        {curTabs.style === "ramped_3d" ? "3D Ramp" : "Square"}
+                      </button>
+                      <label className="flex items-center gap-1 text-[8.5px]">
+                        <span className={hudMuted}>#</span>
+                        <input
+                          type="range"
+                          min="2"
+                          max="8"
+                          step="1"
+                          value={curTabs.count}
+                          onChange={(e) => patchTabs({ count: parseInt(e.target.value, 10) })}
+                          className={`w-12 ${hudAccentRange}`}
+                        />
+                        <span className="font-bold tabular-nums">{curTabs.count}</span>
+                      </label>
+                      <label className="flex items-center gap-1 text-[8.5px]">
+                        <span className={hudMuted}>W</span>
+                        <input
+                          type="range"
+                          min="3"
+                          max="14"
+                          step="0.5"
+                          value={curTabs.widthMm}
+                          onChange={(e) => patchTabs({ widthMm: parseFloat(e.target.value) })}
+                          className={`w-12 ${hudAccentRange}`}
+                        />
+                        <span className="font-bold tabular-nums">{curTabs.widthMm}</span>
+                      </label>
+                      <label className="flex items-center gap-1 text-[8.5px]">
+                        <span className={hudMuted}>H</span>
+                        <input
+                          type="range"
+                          min="1.5"
+                          max="5.5"
+                          step="0.5"
+                          value={curTabs.heightMm}
+                          onChange={(e) => patchTabs({ heightMm: parseFloat(e.target.value) })}
+                          className={`w-10 ${hudAccentRange}`}
+                        />
+                        <span className="font-bold tabular-nums">{curTabs.heightMm}</span>
+                      </label>
+                      <label className="flex items-center gap-1 text-[8.5px]" title="Shift tab positions around perimeter">
+                        <span className={hudMuted}>Δ</span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          step="5"
+                          value={curTabs.offsetShiftPct}
+                          onChange={(e) =>
+                            patchTabs({ offsetShiftPct: parseInt(e.target.value, 10) })
+                          }
+                          className={`w-10 ${hudAccentRange}`}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* TAB 2: TRANSPARENT SCI-FI VIEW STYLES & SURFACE FINISHES */}
             {dockTab === "render" && (
@@ -2223,8 +3479,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         <SectionBendingAnalyticsHUD
           sim={stressSim}
           config={stressConfig}
+          optConfig={optConfig}
+          optimization={optimizationResult}
           isLightStage={isLightStage}
           onChangeSectionT={(t) => updateStress({ sectionT: t })}
+          onChangeGrainAngle={(deg) => updateStress({ grainAngleDeg: deg, showGrainFlow: true })}
+          onToggleGrainFlow={() => updateStress({ showGrainFlow: !stressConfig.showGrainFlow })}
+          onChangeOptConfig={updateOptConfig}
+          onApplyOptimization={handleApplyOptimization}
+          onExportTechnicalPdf={handleExportTechnicalPdf}
           onClose={() => updateStress({ showAnalyticsPanel: false })}
         />
       )}
@@ -2235,7 +3498,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           input={cncInput}
           result={cncResult}
           isLightStage={isLightStage}
-          onChange={updateCnc}
+          onChange={(patch) => {
+            updateCnc(patch);
+            if (patch.showProgressivePath) {
+              setShowGcodePreview(true);
+            }
+          }}
           onSelectWoodFinish={(id: StructuralWoodId) => {
             if (onSelectRenderStyle && id !== "wood_beech" && id !== "wood_ebony") {
               onSelectRenderStyle(id as WoodFinish);
@@ -2244,6 +3512,227 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           onClose={() => setShowCncPanel(false)}
         />
       )}
+
+      {/* Interactive 3-Axis CNC G-Code Toolpath Preview Overlay HUD */}
+      {showGcodePreview && gcodeProgram && (
+        <GcodePreviewOverlayHUD
+          program={gcodeProgram}
+          activeIndex={gcodeIndex}
+          isPlaying={gcodePlaying}
+          speed={gcodeSpeed}
+          sequence={gcodeSequence}
+          visibility={gcodeVisibility}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          projectName={design.metadata?.name || "spoon"}
+          onTogglePlay={() => {
+            if (!gcodePlaying && gcodeIndex >= gcodeProgram.moves.length - 1) {
+              setGcodeIndex(0);
+            }
+            setGcodePlaying((p) => !p);
+          }}
+          onSeek={(idx) => {
+            setGcodePlaying(false);
+            setGcodeIndex(idx);
+          }}
+          onStep={(delta) => {
+            setGcodePlaying(false);
+            setGcodeIndex((prev) =>
+              Math.max(0, Math.min(gcodeProgram.moves.length - 1, prev + delta))
+            );
+          }}
+          onReset={() => {
+            setGcodePlaying(false);
+            setGcodeIndex(0);
+          }}
+          onCycleSpeed={() =>
+            setGcodeSpeed((prev) => (prev === 1 ? 4 : prev === 4 ? 12 : 1))
+          }
+          onToggleSequence={(seq) => {
+            setGcodePlaying(false);
+            setGcodeSequence(seq);
+            setGcodeIndex(0);
+          }}
+          onToggleVisibility={(key) =>
+            setGcodeVisibility((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          cuttingSimEnabled={cuttingSimEnabled}
+          stockStyle={cuttingStockStyle}
+          showChips={cuttingShowChips}
+          cuttingStats={cuttingStats}
+          onToggleCuttingSim={() => setCuttingSimEnabled((v) => !v)}
+          onChangeStockStyle={setCuttingStockStyle}
+          onToggleChips={() => setCuttingShowChips((v) => !v)}
+          onClose={() => {
+            setGcodePlaying(false);
+            setShowGcodePreview(false);
+          }}
+        />
+      )}
+
+      {/* 3D Architectural Annotation Toolset (Volume, Mass, Stock Waste & Custom Pins) */}
+      {showAnnotations && (
+        <Annotations3DOverlay
+          projected={projectedAnnotations}
+          metrics={fabMetrics}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          bottomOffsetClass={dockOpen ? "bottom-[232px]" : "bottom-[58px]"}
+          categoryFilter={annotationCatFilter}
+          onToggleCategory={(cat) =>
+            setAnnotationCatFilter((prev) => ({ ...prev, [cat]: !prev[cat] }))
+          }
+          onAddCustom={(title, note) => {
+            const safeTitle = sanitizePlainText(title, 48) || "Note";
+            const safeNote = sanitizePlainText(note, 110) || "Shop Note";
+            const bb = spoonBboxRef.current;
+            const offsetIdx = customAnnotations.length;
+            setCustomAnnotations((prev) => [
+              ...prev,
+              {
+                id: `ann_custom_${Date.now()}`,
+                title: safeTitle,
+                primaryValue: safeNote,
+                detail: `${fabMetrics.woodName} · ${fabMetrics.volumeCm3} cm³`,
+                category: "custom",
+                anchor: {
+                  x: bb ? (bb.minX + bb.maxX) * 0.5 + (offsetIdx % 3 - 1) * 28 : 0,
+                  y: bb ? bb.maxY * 0.4 + 3 : 6,
+                  z: 0,
+                },
+                offsetPx: { x: (offsetIdx % 2 === 0 ? -1 : 1) * 70, y: -42 - (offsetIdx % 3) * 28 },
+                enabled: true,
+              },
+            ]);
+          }}
+          onDeleteCustom={(id) =>
+            setCustomAnnotations((prev) => prev.filter((a) => a.id !== id))
+          }
+          onClose={() => setShowAnnotations(false)}
+        />
+      )}
+
+      {/* Watertight STL / OBJ / 3MF & CNC Shop Pack Export Panel */}
+      {showExportModal && (
+        <Export3DShopPackModal
+          projectName={design.metadata?.name || design.name || "Spoon"}
+          meshStats={exportMeshStats}
+          fabMetrics={fabMetrics}
+          grainStrength={evaluateHankinsonStrength(
+            getWoodStructuralRecord(cncInput.woodId || "wood_walnut"),
+            stressConfig.grainAngleDeg || 0
+          )}
+          hasPatternRelief={activePatternReliefGeosRef.current.length > 0}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onExportStl={() => {
+            if (!activeSpoonGeoRef.current) return;
+            downloadBinaryStl(activeSpoonGeoRef.current, design.name || "spoon");
+          }}
+          onExportObj={(includeRelief) => {
+            if (!activeSpoonGeoRef.current) return;
+            downloadObjFile(
+              activeSpoonGeoRef.current,
+              design.name || "spoon",
+              includeRelief ? activePatternReliefGeosRef.current : []
+            );
+          }}
+          onExport3mf={async () => {
+            if (!activeSpoonGeoRef.current) return;
+            const wood = getWoodStructuralRecord(cncInput.woodId || "wood_walnut");
+            await download3mfFile(activeSpoonGeoRef.current, wood.swatchHex, design.name || "spoon");
+          }}
+          onExportShopPack={async (includeRelief) => {
+            if (!activeSpoonGeoRef.current) return;
+            await downloadCncShopPackZip({
+              design,
+              geometry: activeSpoonGeoRef.current,
+              patternReliefGeos: includeRelief ? activePatternReliefGeosRef.current : [],
+              cncInput,
+              cncResult,
+              fabMetrics,
+              grainAngleDeg: stressConfig.grainAngleDeg || 0,
+              midX: spoonMidX,
+            });
+          }}
+          onExportTechnicalPdf={handleExportTechnicalPdf}
+          onClose={() => setShowExportModal(false)}
+        />
+      )}
+
+      {/* Compact What's New Changelog Panel */}
+      {showWhatsNewModal && (
+        <WhatsNewModal
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onClose={() => setShowWhatsNewModal(false)}
+        />
+      )}
+
+      {/* 100% Local Zero-Token Woodcraft Fabrication Advisor */}
+      {showLocalAdvisor && (() => {
+        const advisorInput: LocalAdvisorInput = {
+          params: design.parameters,
+          cncInput,
+          cncResult,
+          fabMetrics,
+          grainAngleDeg: stressConfig.grainAngleDeg || 0,
+          triangles: meshStats.triangles,
+          remesh: sculpt.remesh,
+          cncTabs: design.parameters.cncTabs,
+        };
+        const recs = runLocalFabricationAdvisor(advisorInput);
+        const handleFix = (key: NonNullable<AdvisorRecommendation["actionKey"]>) => {
+          const curR = sculpt.remesh ?? {
+            mode: "uniform" as RemeshMode,
+            segmentsX: 96,
+            segmentsRadial: 44,
+            smoothPasses: 0,
+          };
+          if (key === "enable_tabs") {
+            updateParametersBatch({
+              cncTabs: {
+                enabled: true,
+                count: 4,
+                widthMm: 6.5,
+                heightMm: 2.8,
+                style: "ramped_3d",
+                offsetShiftPct: 0,
+              },
+            });
+          } else if (key === "add_fillet") {
+            updateSculptState({
+              remesh: { ...curR, edgeProfile: "fillet", edgeBevelMm: 1.4, showEdgeSeam: true },
+            });
+          } else if (key === "enable_topomesh") {
+            updateSculptState({
+              remesh: { ...curR, topoOverlay: true, topoBandCount: 14 },
+            });
+          } else if (key === "reset_grain") {
+            updateStress({ grainAngleDeg: 0, showGrainFlow: true });
+          } else if (key === "auto_adaptive_mesh") {
+            updateSculptState({
+              remesh: {
+                ...curR,
+                mode: "adaptive",
+                segmentsX: 128,
+                segmentsRadial: 52,
+                smoothPasses: 2,
+              },
+            });
+          }
+        };
+        return (
+          <LocalFabricationAssistantHUD
+            advisorInput={advisorInput}
+            recommendations={recs}
+            isLightStage={isLightStage}
+            isWarmMineral={isWarmMineral}
+            onApplyQuickFix={handleFix}
+            onClose={() => setShowLocalAdvisor(false)}
+          />
+        );
+      })()}
     </div>
   );
 };

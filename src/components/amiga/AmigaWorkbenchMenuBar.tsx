@@ -331,7 +331,7 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
             </button>
 
             <div className="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-400 border-b border-slate-800">
-              BioArchitecture Studio
+              SpoonGym
             </div>
             <MenuBtn
               icon={Sparkles}

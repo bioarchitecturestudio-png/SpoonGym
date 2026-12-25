@@ -1,28 +1,50 @@
-import React, { useRef } from "react";
-import { X, AlertTriangle, CheckCircle2 } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { X, AlertTriangle, CheckCircle2, Sparkles, FileDown, ChevronDown, ChevronUp } from "lucide-react";
 import {
   getStressRampCssGradient,
   StressSimulationConfig,
   StressSimulationResult,
 } from "../../analysis/stressField3D";
+import {
+  OptimizationStrategy,
+  SPOON_USE_CASES,
+  SpoonUseCaseId,
+  StructuralOptimizationResult,
+  StructuralOptimizerConfig,
+} from "../../analysis/structuralOptimizer";
 
 interface SectionBendingAnalyticsHUDProps {
   sim: StressSimulationResult;
   config: StressSimulationConfig;
+  optConfig?: StructuralOptimizerConfig;
+  optimization?: StructuralOptimizationResult | null;
   isLightStage: boolean;
   onChangeSectionT: (t: number) => void;
+  onChangeGrainAngle: (deg: number) => void;
+  onToggleGrainFlow: () => void;
+  onChangeOptConfig?: (patch: Partial<StructuralOptimizerConfig>) => void;
+  onApplyOptimization?: () => void;
+  onExportTechnicalPdf?: () => void;
   onClose: () => void;
 }
 
 export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProps> = ({
   sim,
   config,
+  optConfig,
+  optimization,
   isLightStage,
   onChangeSectionT,
+  onChangeGrainAngle,
+  onToggleGrainFlow,
+  onChangeOptConfig,
+  onApplyOptimization,
+  onExportTechnicalPdf,
   onClose,
 }) => {
   const chartRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
+  const [optExpanded, setOptExpanded] = useState(true);
 
   const sec = sim.activeSection;
   const isRisky = sec.safetyFactor < config.targetSafetyFactor;
@@ -134,7 +156,7 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
     <aside
       id="section-bending-analytics-hud"
       aria-label="Section Bending Stress Analytics"
-      className={`fixed right-3 bottom-[68px] z-20 w-[288px] max-w-[calc(100vw-1.5rem)] rounded-xl p-3 font-mono text-[10px] space-y-2.5 select-none ${panelClass}`}
+      className={`fixed right-3 bottom-[68px] z-20 w-[304px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-140px)] overflow-y-auto rounded-xl p-3 font-mono text-[10px] space-y-2.5 select-none ${panelClass}`}
     >
       {/* Header */}
       <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${hairline}`}>
@@ -385,6 +407,317 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
           <div className="text-[11px] font-bold">{Math.round(sec.inertiaIxxMm4)} mm⁴</div>
         </div>
       </div>
+
+      {/* Live Anisotropic Grain-Angle Strength Optimizer (Hankinson) */}
+      <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+        <div className="flex items-center justify-between gap-2 text-[9px]">
+          <span className="uppercase tracking-wider font-bold">
+            Grain Angle{" "}
+            <span className="tabular-nums">
+              {config.grainAngleDeg >= 0 ? "+" : ""}
+              {Math.round(config.grainAngleDeg)}°
+            </span>
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onChangeGrainAngle(0)}
+              className={`px-1.5 py-0.5 rounded border text-[8px] font-bold uppercase ${
+                config.grainAngleDeg === 0
+                  ? isLightStage
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-950 border-white"
+                  : isLightStage
+                  ? "border-slate-900/15 text-slate-600"
+                  : "border-white/20 text-slate-300"
+              }`}
+              title="Reset straight grain along spoon spine"
+            >
+              0°
+            </button>
+            <button
+              onClick={onToggleGrainFlow}
+              className={`px-1.5 py-0.5 rounded border text-[8px] font-bold uppercase ${
+                config.showGrainFlow
+                  ? isLightStage
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-950 border-white"
+                  : isLightStage
+                  ? "border-slate-900/15 text-slate-600"
+                  : "border-white/20 text-slate-300"
+              }`}
+              title="Toggle 3D wood grain fiber direction lines on model"
+            >
+              Fibers
+            </button>
+          </div>
+        </div>
+        <input
+          type="range"
+          min={-45}
+          max={45}
+          step={1}
+          value={config.grainAngleDeg}
+          onChange={(e) => onChangeGrainAngle(parseInt(e.target.value, 10))}
+          className={`w-full h-1.5 cursor-pointer ${
+            isLightStage ? "accent-slate-900" : "accent-white"
+          }`}
+        />
+        <div className="flex items-center justify-between text-[8.5px] tabular-nums">
+          <span
+            className={
+              sim.grainStrength.riskLevel === "high"
+                ? "text-rose-500 font-bold"
+                : sim.grainStrength.riskLevel === "mild"
+                ? "text-amber-600 font-bold"
+                : isLightStage
+                ? "text-emerald-700 font-bold"
+                : "text-emerald-300 font-bold"
+            }
+          >
+            {sim.grainStrength.riskLabel}
+          </span>
+          <span className={muted}>
+            MOR {sim.grainStrength.effMorMpa} MPa ({Math.round(sim.grainStrength.retentionPct)}%)
+          </span>
+        </div>
+      </div>
+
+      {/* Structural Thickness-vs-Weight & Holes/Pattern Optimizer */}
+      {optConfig && optimization && onChangeOptConfig && (
+        <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+          <button
+            onClick={() => setOptExpanded((v) => !v)}
+            className="w-full flex items-center justify-between text-[9px] font-bold uppercase tracking-wider"
+          >
+            <span className="flex items-center gap-1">
+              <Sparkles className="w-3 h-3 opacity-80" />
+              <span>Optimize Form · Wt vs Thick</span>
+            </span>
+            {optExpanded ? (
+              <ChevronUp className="w-3 h-3 opacity-70" />
+            ) : (
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            )}
+          </button>
+
+          {optExpanded && (
+            <div className="space-y-1.5 pt-0.5">
+              {/* Use Case Selector */}
+              <div className="flex flex-wrap gap-1">
+                {(Object.keys(SPOON_USE_CASES) as SpoonUseCaseId[]).map((ucId) => {
+                  const uc = SPOON_USE_CASES[ucId];
+                  const active = optConfig.useCase === ucId;
+                  return (
+                    <button
+                      key={ucId}
+                      onClick={() => onChangeOptConfig({ useCase: ucId })}
+                      className={`px-1.5 py-0.5 rounded border text-[8px] font-bold uppercase ${
+                        active
+                          ? isLightStage
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-white text-slate-950 border-white"
+                          : isLightStage
+                          ? "border-slate-900/15 text-slate-600"
+                          : "border-white/20 text-slate-300"
+                      }`}
+                      title={uc.commonUse}
+                    >
+                      {uc.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Strategy Selector */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: "balanced", label: "Bal" },
+                    { id: "min_weight", label: "Min Wt" },
+                    { id: "max_stiffness", label: "Stiff" },
+                    { id: "heritage_craft", label: "Craft" },
+                  ] as Array<{ id: OptimizationStrategy; label: string }>
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    onClick={() => onChangeOptConfig({ strategy: st.id })}
+                    className={`py-0.5 rounded border text-[8px] font-bold uppercase ${
+                      optConfig.strategy === st.id
+                        ? isLightStage
+                          ? "bg-amber-900 text-white border-amber-900"
+                          : "bg-amber-300 text-slate-950 border-amber-300"
+                        : isLightStage
+                        ? "border-slate-900/15 text-slate-600"
+                        : "border-white/20 text-slate-300"
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Weight vs Thickness & Limits */}
+              <div className="grid grid-cols-2 gap-2 text-[8.5px]">
+                <label className="space-y-0.5">
+                  <div className={`flex justify-between ${muted}`}>
+                    <span>WT BIAS</span>
+                    <span className="tabular-nums font-bold">{optConfig.weightPriorityPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={optConfig.weightPriorityPct}
+                    onChange={(e) =>
+                      onChangeOptConfig({ weightPriorityPct: parseInt(e.target.value, 10) })
+                    }
+                    className={`w-full h-1 ${isLightStage ? "accent-slate-900" : "accent-white"}`}
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <div className={`flex justify-between ${muted}`}>
+                    <span>MAX THK</span>
+                    <span className="tabular-nums font-bold">{optConfig.maxThicknessMm}mm</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={28}
+                    step={1}
+                    value={optConfig.maxThicknessMm}
+                    onChange={(e) =>
+                      onChangeOptConfig({ maxThicknessMm: parseInt(e.target.value, 10) })
+                    }
+                    className={`w-full h-1 ${isLightStage ? "accent-slate-900" : "accent-white"}`}
+                  />
+                </label>
+              </div>
+
+              {/* Holes & Relief Toggles */}
+              <div className="flex items-center justify-between gap-2 text-[8.5px]">
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={optConfig.allowPerforations}
+                    onChange={(e) => onChangeOptConfig({ allowPerforations: e.target.checked })}
+                    className={isLightStage ? "accent-slate-900" : "accent-white"}
+                  />
+                  <span>Holes</span>
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={optConfig.allowPatternRelief}
+                    onChange={(e) => onChangeOptConfig({ allowPatternRelief: e.target.checked })}
+                    className={isLightStage ? "accent-slate-900" : "accent-white"}
+                  />
+                  <span>Relief</span>
+                </label>
+                <span className={`tabular-nums ${muted}`}>
+                  T {optimization.after.handleThicknessMm} · N {optimization.after.neckWidthMm}mm
+                </span>
+              </div>
+
+              {/* Mini Thickness vs Weight Pareto Sparkline */}
+              {optimization.paretoPoints.length > 1 && (() => {
+                const pts = optimization.paretoPoints;
+                const minM = Math.min(...pts.map((p) => p.massGrams)) * 0.92;
+                const maxM = Math.max(...pts.map((p) => p.massGrams)) * 1.06;
+                const maxS = Math.max(...pts.map((p) => p.minSafetyFactor), config.targetSafetyFactor * 1.2, 3);
+                const pw = 264;
+                const ph = 38;
+                const px = (m: number) => 6 + ((m - minM) / Math.max(1, maxM - minM)) * (pw - 12);
+                const py = (sf: number) => 4 + (1 - Math.min(1, sf / maxS)) * (ph - 10);
+                const d = pts
+                  .map((p, i) => `${i === 0 ? "M" : "L"} ${px(p.massGrams).toFixed(1)} ${py(p.minSafetyFactor).toFixed(1)}`)
+                  .join(" ");
+                return (
+                  <svg
+                    viewBox={`0 0 ${pw} ${ph}`}
+                    className={`w-full h-[38px] rounded border ${hairline} ${
+                      isLightStage ? "bg-slate-900/[0.025]" : "bg-black/20"
+                    }`}
+                  >
+                    <line
+                      x1="6"
+                      y1={py(config.targetSafetyFactor)}
+                      x2={pw - 6}
+                      y2={py(config.targetSafetyFactor)}
+                      stroke="rgba(217,119,6,0.55)"
+                      strokeDasharray="2 2"
+                      strokeWidth="0.9"
+                    />
+                    <path d={d} fill="none" stroke={curveStroke} strokeWidth="1.25" />
+                    {pts.map((pt, idx) =>
+                      pt.isOptimal ? (
+                        <circle key={idx} cx={px(pt.massGrams)} cy={py(pt.minSafetyFactor)} r="2.8" fill="#10b981" stroke="#fff" strokeWidth="0.8" />
+                      ) : pt.isCurrent ? (
+                        <circle key={idx} cx={px(pt.massGrams)} cy={py(pt.minSafetyFactor)} r="2.2" fill="#ef4444" />
+                      ) : null
+                    )}
+                  </svg>
+                );
+              })()}
+
+              {/* Before -> After Delta Readout */}
+              <div className={`grid grid-cols-3 gap-1 text-[8.5px] tabular-nums ${muted}`}>
+                <div>
+                  <span className="block text-[7.5px] uppercase">Mass</span>
+                  <span className="font-bold text-current">
+                    {optimization.after.massGrams}g ({optimization.delta.massPct >= 0 ? "+" : ""}
+                    {optimization.delta.massPct}%)
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[7.5px] uppercase">Safety</span>
+                  <span className="font-bold text-current">
+                    {optimization.after.minSafetyFactor.toFixed(2)}×
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[7.5px] uppercase">Stiff/g</span>
+                  <span className="font-bold text-current">
+                    {optimization.delta.stiffnessPerGramPct >= 0 ? "+" : ""}
+                    {optimization.delta.stiffnessPerGramPct}%
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-1.5 pt-0.5">
+                {onApplyOptimization && (
+                  <button
+                    onClick={onApplyOptimization}
+                    className={`flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg border text-[9px] font-bold uppercase tracking-wider transition-colors ${
+                      isLightStage
+                        ? "bg-slate-900 hover:bg-slate-800 text-white border-slate-900"
+                        : "bg-white hover:bg-slate-100 text-slate-950 border-white"
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Apply Strategy</span>
+                  </button>
+                )}
+                {onExportTechnicalPdf && (
+                  <button
+                    onClick={onExportTechnicalPdf}
+                    className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border text-[9px] font-bold uppercase tracking-wider transition-colors ${
+                      isLightStage
+                        ? "border-slate-900/20 hover:bg-slate-900/5 text-slate-900"
+                        : "border-white/25 hover:bg-white/12 text-white"
+                    }`}
+                    title="Export 4-page technical engineering PDF dossier with floating annotations & graphs"
+                  >
+                    <FileDown className="w-3 h-3" />
+                    <span>PDF</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 };

@@ -255,7 +255,7 @@ export function downloadProceduralSelectionPdf(
 
   // PAGE 1: Cover / Variant Index Sheet
   drawFrame(
-    "SPOON GENERATOR · PROCEDURAL CNC DOSSIER",
+    "SPOONGYM · GENERATIVE SPOON GENERATOR DOSSIER",
     "DOUBLE-SEQUENCE 3-AXIS FABRICATION & VECTOR PATTERN SELECTION",
     1,
     totalPages

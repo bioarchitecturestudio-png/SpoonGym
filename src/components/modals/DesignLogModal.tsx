@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useDesignStore } from "../../state/useDesignStore";
 import { useAuth } from "../../auth/AuthContext";
+import { safeParseLocalProjectJson } from "../../utils/securitySanitizer";
 import {
   X,
   FileArchive,
@@ -108,12 +109,11 @@ export function DesignLogModal({ isOpen, onClose, onOpenAuth }: DesignLogModalPr
     setValidationResult(null);
 
     try {
-      let parsed: any;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        throw new Error("Invalid JSON format. Please upload a valid Design Log bundle.");
+      const checked = safeParseLocalProjectJson(rawText);
+      if (!checked.ok) {
+        throw new Error(checked.error || "Invalid JSON format. Please upload a valid Design Log bundle.");
       }
+      const parsed = checked.data;
 
       // Call secure server validation endpoint
       const res = await secureFetch("/api/design-log/validate", {

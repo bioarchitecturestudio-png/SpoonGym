@@ -54,14 +54,14 @@ export const QuoteWorkflowModal: React.FC<QuoteWorkflowModalProps> = ({
   const [isRecommending, setIsRecommending] = useState<boolean>(false);
   const [recommendationResult, setRecommendationResult] = useState<any | null>(null);
 
-  // Customer Form State
+  // Customer Form State (neutral local defaults — no hardcoded personal data)
   const [customer, setCustomer] = useState<CustomerInformation>({
-    fullName: "Chef Rodrigo Mendez",
-    email: "rodrigo.mendez@restaurante-origen.mx",
-    company: "Grupo Gastronómico Origen",
-    phone: "+52 55 4912 8830",
-    deliveryAddress: "Av. Paseo de la Reforma 222, Juárez, Cuauhtémoc, 06600 Ciudad de México, CDMX, Mexico",
-    notes: "Laser engrave restaurant monogram 'ORIGEN 2026' on handle butt. Food safe organic walnut oil finish.",
+    fullName: "",
+    email: "",
+    company: "",
+    phone: "",
+    deliveryAddress: "",
+    notes: "",
   });
 
   useEffect(() => {

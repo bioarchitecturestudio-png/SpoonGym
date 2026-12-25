@@ -1,6 +1,6 @@
 {
-  "name": "Spoon Generator",
-  "description": "Generative utensil design, culinary ergonomics, and bioarchitectural fabrication studio powered by dedicated multi-agent AI companions and linked to bioarchitecturestudio.com.",
+  "name": "SpoonGym",
+  "description": "Generative spoon generator — local-first open-source parametric woodcraft modeler, TopoMesh refinement engine, structural bending analyzer, and 3-axis CNC fabrication studio.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

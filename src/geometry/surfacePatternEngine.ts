@@ -351,139 +351,209 @@ function generateDifferentialGrowth2D(
 ): { polylines: PatternPolyline2D[]; nodeCount: number } {
   const bounds = getZoneBounds(contour, config.zone, params.bowlLength || 65);
   const insetMm = Math.max(0.5, Math.min(8, config.edgeInsetMm ?? 2.2));
-  const iterations = Math.max(6, Math.min(48, Math.round(config.growthIterations || 22)));
-  const density = Math.max(0.5, Math.min(1.6, config.growthDensity || 1.0));
+  const iterations = Math.max(1, Math.min(60, Math.round(config.growthIterations ?? 22)));
+  const density = Math.max(0.45, Math.min(2.0, config.growthDensity || 1.0));
+  const growthRate = Math.max(0.4, Math.min(1.8, config.growthRate ?? 1.0));
+  const expansionZone = config.growthExpansionZone || "auto";
+
+  const spanX = Math.max(16, bounds.maxX - bounds.minX);
   const repulsionDist =
-    Math.max(1.8, Math.min(9.0, config.growthRepulsionMm || 2.6)) *
-    (1 / density + 0.35) *
-    0.72;
-  const splitThreshold = repulsionDist * 1.12;
-  const maxNodes = 320;
+    Math.max(1.5, Math.min(9.0, config.growthRepulsionMm || 2.6)) *
+    (1 / density + 0.32) *
+    0.7;
+  const splitThreshold = repulsionDist * (1.16 - Math.min(0.28, (growthRate - 0.8) * 0.18));
+  const maxNodes = Math.round(Math.min(460, 220 + density * 120));
 
-  const cx =
-    config.zone === "handle"
-      ? bounds.minX + (bounds.maxX - bounds.minX) * 0.5
-      : bounds.minX + (bounds.maxX - bounds.minX) * 0.48;
-  const cy = 0;
+  // Resolve expansion zone seed center, ellipse aspect, and allowed X window
+  let cx = bounds.minX + spanX * 0.48;
+  let cy = 0;
+  let initRx = Math.min(spanX * 0.28, 24);
+  let initRy = Math.min(bounds.maxHalfW * 0.38, 12.5);
+  let zoneMinX = bounds.minX + 1.2;
+  let zoneMaxX = bounds.maxX - 1.2;
 
-  const initRx = Math.min((bounds.maxX - bounds.minX) * 0.28, 24);
-  const initRy = Math.min(bounds.maxHalfW * 0.38, 12.5);
-  const seedPoints = 20;
-
-  // Build initial closed organic ring inside boundary
-  let nodes: Point2D[] = [];
-  for (let i = 0; i < seedPoints; i++) {
-    const a = (i / seedPoints) * Math.PI * 2;
-    const jitter = 0.85 + rng() * 0.3;
-    const pt = {
-      x: cx + Math.cos(a) * initRx * jitter,
-      y: cy + Math.sin(a) * initRy * jitter,
-    };
-    if (isPointInsideInset(pt.x, pt.y, contour, insetMm)) {
-      nodes.push(pt);
-    } else {
-      nodes.push({ x: cx + Math.cos(a) * initRx * 0.45, y: cy + Math.sin(a) * initRy * 0.45 });
-    }
+  if (expansionZone === "bowl_center") {
+    cx = bounds.minX + Math.min((params.bowlLength || 66) * 0.5, spanX * 0.28);
+    initRx = Math.min(18, (params.bowlLength || 66) * 0.25);
+    initRy = Math.min(11, (params.bowlWidth || 46) * 0.26);
+    zoneMaxX = bounds.minX + Math.min((params.bowlLength || 66) * 1.05, spanX * 0.58);
+  } else if (expansionZone === "bowl_rim") {
+    cx = bounds.minX + Math.min((params.bowlLength || 66) * 0.52, spanX * 0.28);
+    initRx = Math.min(26, (params.bowlLength || 66) * 0.38);
+    initRy = Math.min(16, (params.bowlWidth || 46) * 0.38);
+    zoneMaxX = bounds.minX + Math.min((params.bowlLength || 66) * 1.08, spanX * 0.62);
+  } else if (expansionZone === "neck_bridge") {
+    cx = bounds.minX + spanX * 0.45;
+    initRx = Math.min(26, spanX * 0.22);
+    initRy = Math.min(5.5, (params.neckWidth || 16) * 0.32);
+    zoneMinX = bounds.minX + spanX * 0.24;
+    zoneMaxX = bounds.minX + spanX * 0.72;
+  } else if (expansionZone === "handle_spine") {
+    cx = bounds.minX + spanX * 0.72;
+    initRx = Math.min(34, spanX * 0.22);
+    initRy = Math.min(5.4, (params.handleWidth || 18) * 0.3);
+    zoneMinX = bounds.minX + spanX * 0.46;
+  } else if (config.zone === "handle") {
+    cx = bounds.minX + spanX * 0.5;
   }
 
-  // Iterative differential growth (spring cohesion + non-adjacent repulsion + seeded jitter)
-  for (let iter = 0; iter < iterations; iter++) {
-    const forces: Point2D[] = nodes.map(() => ({ x: 0, y: 0 }));
-    const n = nodes.length;
-
-    const repRad = repulsionDist * 1.76;
-    const repSq = repRad * repRad;
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i];
-      for (let j = i + 2; j < n; j++) {
-        if (i === 0 && j === n - 1) continue;
-        const b = nodes[j];
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const dSq = dx * dx + dy * dy;
-        if (dSq > 0.0001 && dSq < repSq) {
-          const d = Math.sqrt(dSq);
-          const f = ((repRad - d) / repRad) * 0.62;
-          const fx = (dx / d) * f;
-          const fy = (dy / d) * f;
-          forces[i].x += fx;
-          forces[i].y += fy;
-          forces[j].x -= fx;
-          forces[j].y -= fy;
-        }
-      }
-    }
-
-    for (let i = 0; i < n; i++) {
-      const prev = nodes[(i - 1 + n) % n];
-      const curr = nodes[i];
-      const next = nodes[(i + 1) % n];
-      const midX = (prev.x + next.x) * 0.5;
-      const midY = (prev.y + next.y) * 0.5;
-
-      forces[i].x += (midX - curr.x) * 0.34 + (rng() - 0.5) * 0.16;
-      forces[i].y += (midY - curr.y) * 0.34 + (rng() - 0.5) * 0.14;
-    }
-
-    for (let i = 0; i < n; i++) {
-      const candX = nodes[i].x + Math.max(-1.6, Math.min(1.6, forces[i].x));
-      const candY = nodes[i].y + Math.max(-1.6, Math.min(1.6, forces[i].y));
-
-      const inZone = candX >= bounds.minX + 1.2 && candX <= bounds.maxX - 1.2;
-      if (inZone && isPointInsideInset(candX, candY, contour, insetMm)) {
-        nodes[i].x = candX;
-        nodes[i].y = candY;
+  const growSeedRing = (
+    seedCx: number,
+    seedCy: number,
+    rx: number,
+    ry: number,
+    localMinX: number,
+    localMaxX: number,
+    seedCount: number,
+    localMaxNodes: number
+  ): Point2D[] => {
+    let nodes: Point2D[] = [];
+    for (let i = 0; i < seedCount; i++) {
+      const a = (i / seedCount) * Math.PI * 2;
+      const jitter = 0.85 + rng() * 0.3;
+      const pt = {
+        x: seedCx + Math.cos(a) * rx * jitter,
+        y: seedCy + Math.sin(a) * ry * jitter,
+      };
+      if (isPointInsideInset(pt.x, pt.y, contour, insetMm)) {
+        nodes.push(pt);
       } else {
-        nodes[i].x += (cx - nodes[i].x) * 0.06;
-        nodes[i].y += (cy - nodes[i].y) * 0.06;
+        nodes.push({ x: seedCx + Math.cos(a) * rx * 0.45, y: seedCy + Math.sin(a) * ry * 0.45 });
       }
     }
 
-    if (nodes.length < maxNodes) {
-      const nextNodes: Point2D[] = [];
-      for (let i = 0; i < nodes.length; i++) {
+    for (let iter = 0; iter < iterations; iter++) {
+      const forces: Point2D[] = nodes.map(() => ({ x: 0, y: 0 }));
+      const n = nodes.length;
+      const repRad = repulsionDist * 1.76;
+      const repSq = repRad * repRad;
+
+      for (let i = 0; i < n; i++) {
         const a = nodes[i];
-        const b = nodes[(i + 1) % nodes.length];
-        nextNodes.push(a);
-        const dist = Math.hypot(b.x - a.x, b.y - a.y);
-        if (dist > splitThreshold && nextNodes.length < maxNodes) {
-          nextNodes.push({
-            x: (a.x + b.x) * 0.5 + (rng() - 0.5) * 0.2,
-            y: (a.y + b.y) * 0.5 + (rng() - 0.5) * 0.2,
-          });
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const b = nodes[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 0.0001 && dSq < repSq) {
+            const d = Math.sqrt(dSq);
+            const f = ((repRad - d) / repRad) * 0.62 * growthRate;
+            const fx = (dx / d) * f;
+            const fy = (dy / d) * f;
+            forces[i].x += fx;
+            forces[i].y += fy;
+            forces[j].x -= fx;
+            forces[j].y -= fy;
+          }
         }
       }
-      nodes = nextNodes;
-    }
-  }
 
-  const smoothed = chaikinSmooth(nodes, true, 2);
-  const polylines: PatternPolyline2D[] = [
-    { points: smoothed, kind: "differential_growth", closed: true },
-  ];
-  let nodeCount = smoothed.length;
+      for (let i = 0; i < n; i++) {
+        const prev = nodes[(i - 1 + n) % n];
+        const curr = nodes[i];
+        const next = nodes[(i + 1) % n];
+        const midX = (prev.x + next.x) * 0.5;
+        const midY = (prev.y + next.y) * 0.5;
 
-  // Secondary harmonic differential island along the handle for balanced full-span composition
-  if (config.zone === "full" && params.handleLength > 70) {
-    const hCenter = bounds.minX + (bounds.maxX - bounds.minX) * 0.72;
-    const hNodes: Point2D[] = [];
-    const count = 18;
-    const rx = Math.min(30, (bounds.maxX - bounds.minX) * 0.16);
-    const ry = Math.min(5.6, (params.handleWidth || 18) * 0.3);
-    const islandPhase = rng() * Math.PI * 2;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      const wob = 1 + 0.26 * Math.sin(a * 4 + islandPhase);
-      const px = hCenter + Math.cos(a) * rx * wob;
-      const py = Math.sin(a) * ry * wob;
-      if (isPointInsideInset(px, py, contour, Math.max(0.8, insetMm * 0.85))) {
-        hNodes.push({ x: px, y: py });
+        forces[i].x += (midX - curr.x) * 0.34 + (rng() - 0.5) * 0.16 * growthRate;
+        forces[i].y += (midY - curr.y) * 0.34 + (rng() - 0.5) * 0.14 * growthRate;
+      }
+
+      const maxStep = 1.6 * growthRate;
+      for (let i = 0; i < n; i++) {
+        const candX = nodes[i].x + Math.max(-maxStep, Math.min(maxStep, forces[i].x));
+        const candY = nodes[i].y + Math.max(-maxStep, Math.min(maxStep, forces[i].y));
+
+        const inZone = candX >= localMinX && candX <= localMaxX;
+        if (inZone && isPointInsideInset(candX, candY, contour, insetMm)) {
+          nodes[i].x = candX;
+          nodes[i].y = candY;
+        } else {
+          nodes[i].x += (seedCx - nodes[i].x) * 0.06;
+          nodes[i].y += (seedCy - nodes[i].y) * 0.06;
+        }
+      }
+
+      if (nodes.length < localMaxNodes) {
+        const nextNodes: Point2D[] = [];
+        for (let i = 0; i < nodes.length; i++) {
+          const a = nodes[i];
+          const b = nodes[(i + 1) % nodes.length];
+          nextNodes.push(a);
+          const dist = Math.hypot(b.x - a.x, b.y - a.y);
+          if (dist > splitThreshold && nextNodes.length < localMaxNodes) {
+            nextNodes.push({
+              x: (a.x + b.x) * 0.5 + (rng() - 0.5) * 0.2,
+              y: (a.y + b.y) * 0.5 + (rng() - 0.5) * 0.2,
+            });
+          }
+        }
+        nodes = nextNodes;
       }
     }
-    if (hNodes.length >= 4) {
-      const smoothH = chaikinSmooth(hNodes, true, 2);
-      polylines.push({ points: smoothH, kind: "differential_growth", closed: true });
-      nodeCount += smoothH.length;
+
+    return chaikinSmooth(nodes, true, 2);
+  };
+
+  const polylines: PatternPolyline2D[] = [];
+  let nodeCount = 0;
+
+  if (expansionZone === "dual_island") {
+    const bCx = bounds.minX + Math.min((params.bowlLength || 66) * 0.52, spanX * 0.26);
+    const bowlRing = growSeedRing(
+      bCx,
+      0,
+      Math.min(18, (params.bowlLength || 66) * 0.24),
+      Math.min(11, (params.bowlWidth || 46) * 0.26),
+      bounds.minX + 1.2,
+      bounds.minX + spanX * 0.5,
+      16,
+      Math.round(maxNodes * 0.55)
+    );
+    polylines.push({ points: bowlRing, kind: "differential_growth", closed: true });
+    nodeCount += bowlRing.length;
+
+    const hCx = bounds.minX + spanX * 0.72;
+    const handleRing = growSeedRing(
+      hCx,
+      0,
+      Math.min(28, spanX * 0.16),
+      Math.min(5.2, (params.handleWidth || 18) * 0.28),
+      bounds.minX + spanX * 0.5,
+      bounds.maxX - 1.2,
+      16,
+      Math.round(maxNodes * 0.45)
+    );
+    polylines.push({ points: handleRing, kind: "differential_growth", closed: true });
+    nodeCount += handleRing.length;
+  } else {
+    const primary = growSeedRing(cx, cy, initRx, initRy, zoneMinX, zoneMaxX, 20, maxNodes);
+    polylines.push({ points: primary, kind: "differential_growth", closed: true });
+    nodeCount = primary.length;
+
+    // Secondary harmonic island on full mode when expansionZone === "auto"
+    if (expansionZone === "auto" && config.zone === "full" && params.handleLength > 70) {
+      const hCenter = bounds.minX + spanX * 0.72;
+      const hNodes: Point2D[] = [];
+      const count = 18;
+      const rx = Math.min(30, spanX * 0.16);
+      const ry = Math.min(5.6, (params.handleWidth || 18) * 0.3);
+      const islandPhase = rng() * Math.PI * 2;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const wob = 1 + 0.26 * Math.sin(a * 4 + islandPhase) * Math.min(1.4, iterations / 22);
+        const px = hCenter + Math.cos(a) * rx * wob;
+        const py = Math.sin(a) * ry * wob;
+        if (isPointInsideInset(px, py, contour, Math.max(0.8, insetMm * 0.85))) {
+          hNodes.push({ x: px, y: py });
+        }
+      }
+      if (hNodes.length >= 4) {
+        const smoothH = chaikinSmooth(hNodes, true, 2);
+        polylines.push({ points: smoothH, kind: "differential_growth", closed: true });
+        nodeCount += smoothH.length;
+      }
     }
   }
 

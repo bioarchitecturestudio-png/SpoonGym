@@ -1,8 +1,8 @@
-# BIOARCHITECTURE STUDIO (`bioarchitecturestudio.com`)
+# SpoonGym — Generative spoon generator
 ## Ecosistema de Diseño Bio-Arquitectónico: Modelo Open Source & Desarrollos Premium
 
-**Document Version:** 3.0.0-OPEN-ECOSYSTEM  
-**Domain Authority:** `bioarchitecturestudio.com`  
+**Document Version:** 3.1.0-SPOONGYM  
+**Application:** **SpoonGym** (Generative spoon generator)  
 **Service Classification:** Computational Organic CAD/CAM, Open Source Utensil Engineering & Bespoke Studio Commissions  
 **Primary Admin/Contact:** `bioarchitecturestudio@gmail.com`  
 **License:** MIT License (Free & Open Source Core)  
@@ -33,10 +33,10 @@
 
 ## 1. Visión Estratégica & Filosofía del Ecosistema
 
-**BioArchitecture Studio** (`bioarchitecturestudio.com`) concibe el diseño como una simbiosis orgánica entre matemáticas de la naturaleza, computación biomimética y alta artesanía física.
+**SpoonGym** (*Generative spoon generator*) concibe el diseño como una simbiosis orgánica entre matemáticas de la naturaleza, computación biomimética y alta artesanía física.
 
 ### El Mandato de Código Abierto (Open Source)
-La aplicación generadora de cubiertos y vajilla orgánica es **100% libre, gratuita y de código abierto bajo licencia MIT**. No existen muros de pago (paywalls), ni suscripciones mensuales forzadas para desbloquear funciones de exportación CAD, cálculo de curvatura, mapa de calor ergonómico o desbaste CNC.
+La aplicación **SpoonGym** es **100% libre, gratuita, local-first y de código abierto bajo licencia MIT**. No existen muros de pago (paywalls), ni suscripciones mensuales forzadas, ni claves API requeridas para desbloquear funciones de generación paramétrica, refinamiento TopoMesh, cálculo de curvatura, mapa de calor ergonómico, asesor local o desbaste CNC.
 
 ### El Motor de Negocio: Desarrollos Premium
 El modelo económico del estudio radica en **Desarrollos a Medida y Servicios de Alto Nivel** para marcas, restaurantes con estrella Michelin, hoteles boutique, residencias de lujo y firmas de arquitectura:
@@ -50,8 +50,8 @@ El modelo económico del estudio radica en **Desarrollos a Medida y Servicios de
 
 ```
 [ FRONTSTAGE: Experiencia de Usuario 100% Libre ]
-  • bioarchitecturestudio.com Generador 2D/3D WebGL
-  • Herramientas de Concavidad Ovoide y Edición Bézier
+  • SpoonGym — Generative spoon generator (2D/3D WebGL local)
+  • TopoMesh Density & Refinement, Edge Fillet/Chamfer y CNC Tabs
   • Mapa de Calor de Esfuerzos FEA y Cubicaje en mL
   • Exportación libre a STEP, IGES, OBJ, DXF y G-Code
   • Botón "✨ Solicitar Desarrollo Premium" en la barra superior

@@ -24,13 +24,12 @@ import { bubbleAudio } from "../../utils/bubbleAudio";
 export const BioArchitectureServiceDesignView: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
-  const fullMarkdownDoc = `# BIOARCHITECTURE STUDIO (bioarchitecturestudio.com)
-## Ecosistema de Diseño Bio-Arquitectónico: Modelo Open Source & Desarrollos Premium
+  const fullMarkdownDoc = `# SpoonGym — Generative spoon generator
+## Ecosistema Open Source de Diseño & Fabricación Digital
 
-**Document Version:** 3.0.0-OPEN-ECOSYSTEM  
-**Domain Authority:** bioarchitecturestudio.com  
+**Document Version:** 3.1.0-SPOONGYM  
+**Application:** SpoonGym (Generative spoon generator)  
 **Service Classification:** Computational Organic CAD/CAM, Open Source Utensil Engineering & Bespoke Studio Commissions  
-**Primary Contact:** bioarchitecturestudio@gmail.com  
 **License:** Open Source (MIT License)  
 
 ---

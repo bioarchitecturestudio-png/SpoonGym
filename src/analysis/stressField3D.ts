@@ -5,6 +5,10 @@ import {
   PressureStation,
 } from "./pressureAnalysisEngine";
 import { getWoodStructuralRecord } from "../materials/woodStructuralDataset";
+import {
+  evaluateHankinsonStrength,
+  HankinsonGrainStrength,
+} from "../geometry/grainFlow3D";
 
 export type StressMetricMode = "von_mises" | "signed_bending" | "safety_factor";
 export type StressColorRamp = "turbo" | "thermal" | "signed";
@@ -21,6 +25,8 @@ export interface StressSimulationConfig {
   translucent: boolean;
   showVectors: boolean;
   showAnalyticsPanel: boolean;
+  grainAngleDeg: number; // -45..+45 deg wood fiber angle relative to spoon spine
+  showGrainFlow: boolean;
 }
 
 export const DEFAULT_STRESS_CONFIG: StressSimulationConfig = {
@@ -34,6 +40,8 @@ export const DEFAULT_STRESS_CONFIG: StressSimulationConfig = {
   translucent: false,
   showVectors: true,
   showAnalyticsPanel: true,
+  grainAngleDeg: 0,
+  showGrainFlow: false,
 };
 
 /**
@@ -63,6 +71,7 @@ export interface StressSimulationResult {
   peakSignedMpa: number;
   peakVonMisesMpa: number;
   allowableMpa: number;
+  grainStrength: HankinsonGrainStrength;
   sampleAtU: (u: number) => StressStationExtended;
   activeSection: StressStationExtended;
 }
@@ -180,13 +189,16 @@ export function computeStressSimulation(
   });
 
   const finishKey = design.displaySettings.renderStyle || "wood_walnut";
-  const youngsGpa = getSpeciesYoungsGpa(finishKey);
+  const wood = getWoodStructuralRecord(finishKey);
+  const grainStrength = evaluateHankinsonStrength(wood, config.grainAngleDeg || 0);
+  const youngsGpa = grainStrength.effMoeGpa;
   const E_mpa = youngsGpa * 1000; // N/mm^2
   const L = Math.max(10, design.parameters.overallLength || 220);
 
   const n = base.stations.length;
   const dx = L / Math.max(1, n - 1);
-  const allowableMpa = base.morMpa / Math.max(1, config.targetSafetyFactor);
+  const morRatio = grainStrength.effMorMpa / Math.max(1, wood.morMpa);
+  const allowableMpa = (base.morMpa * morRatio) / Math.max(1, config.targetSafetyFactor);
 
   // First pass: section properties and curvature kappa = M / (E * I)
   const kappas: number[] = new Array(n).fill(0);
@@ -216,6 +228,7 @@ export function computeStressSimulation(
       sectionModulusZMm3: Math.round(sectionModulusZMm3 * 10) / 10,
       shearForceN: Math.round(shearForceN * 10) / 10,
       deflectionMm: 0,
+      safetyFactor: Number((st.safetyFactor * morRatio).toFixed(2)),
       maxTensionMpa: st.bendingStressMpa,
       maxCompressionMpa: -st.bendingStressMpa,
     };
@@ -312,6 +325,7 @@ export function computeStressSimulation(
     peakSignedMpa: Number(peakSafeSigned.toFixed(1)),
     peakVonMisesMpa: Number(peakSafeVM.toFixed(1)),
     allowableMpa: Number(allowableMpa.toFixed(1)),
+    grainStrength,
     sampleAtU,
     activeSection: sampleAtU(config.sectionT),
   };

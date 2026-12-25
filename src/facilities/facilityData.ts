@@ -63,9 +63,9 @@ export const FABRICATION_CENTERS: FabricationCenter[] = [
     availabilityStatus: "Available",
     deliveryZones: ["Mexico National", "North America Express", "International Freight"],
     contact: {
-      email: "contacto@safker.com.mx",
-      phone: "+52 55 5874 9000",
-      leadContact: "Ing. Alejandro Morales — Production Director",
+      email: "workshop@local.studio",
+      phone: "Configured locally",
+      leadContact: "Local Fabrication Coordinator",
     },
     publicDescription: "Specialized precision digital fabrication atelier with heavy-duty large-format CNC capability for commercial utensils, bakery paddles, culinary cauldrons, and custom series production.",
     highlights: [

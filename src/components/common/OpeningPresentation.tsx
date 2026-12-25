@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { GoldenRatioLogo } from "./GoldenRatioLogo";
 
 interface OpeningPresentationProps {
   onComplete?: () => void;
@@ -50,26 +51,28 @@ export const OpeningPresentation: React.FC<OpeningPresentationProps> = ({
       }`}
       style={{
         background:
-          "radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.14) 0%, rgba(243, 246, 250, 0.42) 55%, rgba(226, 234, 244, 0.72) 100%)",
+          "radial-gradient(circle at 50% 50%, rgba(248, 245, 242, 0.25) 0%, rgba(243, 239, 235, 0.56) 55%, rgba(230, 224, 218, 0.82) 100%)",
       }}
       aria-label="Opening presentation"
     >
       <div className="relative flex flex-col items-center gap-3 px-9 py-6 text-center select-none">
         {/* Hairline optical reticle corners */}
-        <span className="absolute top-0 left-0 w-4 h-4 border-t border-l border-slate-900/45" />
-        <span className="absolute top-0 right-0 w-4 h-4 border-t border-r border-slate-900/45" />
-        <span className="absolute bottom-0 left-0 w-4 h-4 border-b border-l border-slate-900/45" />
-        <span className="absolute bottom-0 right-0 w-4 h-4 border-b border-r border-slate-900/45" />
+        <span className="absolute top-0 left-0 w-4 h-4 border-t border-l border-[#3b312d]/45" />
+        <span className="absolute top-0 right-0 w-4 h-4 border-t border-r border-[#3b312d]/45" />
+        <span className="absolute bottom-0 left-0 w-4 h-4 border-b border-l border-[#3b312d]/45" />
+        <span className="absolute bottom-0 right-0 w-4 h-4 border-b border-r border-[#3b312d]/45" />
 
-        <div className="text-[10px] font-mono uppercase tracking-[0.42em] text-slate-600">
-          BioArchitecture Studio
+        <GoldenRatioLogo variant="iconOnly" tone="mineral" className="scale-125 mb-1" />
+
+        <div className="text-[10px] font-mono uppercase tracking-[0.38em] text-[#6d5d55]">
+          Local Woodcraft · Open Source
         </div>
-        <h1 className="text-2xl sm:text-4xl font-mono font-bold uppercase tracking-[0.26em] text-slate-950">
-          Spoon Generator
+        <h1 className="text-2xl sm:text-4xl font-mono font-bold uppercase tracking-[0.26em] text-[#2d2522]">
+          SpoonGym
         </h1>
-        <div className="w-40 h-px bg-gradient-to-r from-transparent via-slate-900/50 to-transparent" />
-        <div className="text-[9.5px] font-mono uppercase tracking-[0.28em] text-slate-500">
-          Parametric 3D · Vector &amp; CNC Pipeline
+        <div className="w-40 h-px bg-gradient-to-r from-transparent via-[#3b312d]/45 to-transparent" />
+        <div className="text-[9.5px] font-mono uppercase tracking-[0.28em] text-[#7a6b63]">
+          Generative spoon generator · TopoMesh &amp; 3-Axis CNC
         </div>
       </div>
     </div>

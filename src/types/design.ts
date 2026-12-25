@@ -162,6 +162,16 @@ export type SurfacePatternMode =
   | "contour_iso"
   | "hybrid";
 export type SurfacePatternZone = "bowl" | "handle" | "full";
+export type GrowthExpansionZone =
+  | "auto"
+  | "bowl_center"
+  | "bowl_rim"
+  | "neck_bridge"
+  | "handle_spine"
+  | "dual_island";
+export type RemeshMode = "uniform" | "adaptive" | "smooth_subdiv";
+export type EdgeProfileMode = "smooth" | "fillet" | "chamfer";
+export type CncTabStyle = "rectangular" | "ramped_3d";
 export type PatternVisualStyle =
   | "luminous_tubes"
   | "engraved_ribbon"
@@ -180,6 +190,9 @@ export interface SurfacePatternConfig {
   growthIterations: number;
   growthDensity: number;
   growthRepulsionMm: number;
+  growthRate?: number; // 0.4..1.8 step expansion multiplier
+  growthMaxSteps?: number; // 16..60 max animation step target
+  growthExpansionZone?: GrowthExpansionZone;
   isoRingCount?: number;
   edgeInsetMm?: number;
   visualStyle?: PatternVisualStyle;
@@ -214,6 +227,30 @@ export interface SculptControlPoint3D {
   radius: number; // 0.08..0.28 normalized gaussian falloff radius
 }
 
+export interface RemeshConfig {
+  mode: RemeshMode;
+  segmentsX: number; // 24..240
+  segmentsRadial: number; // 12..96
+  smoothPasses: number; // 0..6 Taubin Laplacian fairing passes
+  curvatureBias?: number; // 0..1 curvature-adaptive ring packing strength
+  preserveRim?: boolean; // Protect fillet/chamfer rim bevels during fairing
+  wireOverlay?: boolean;
+  edgeProfile?: EdgeProfileMode;
+  edgeBevelMm?: number; // 0..4.0 mm rim fillet or chamfer size
+  topoOverlay?: boolean;
+  topoBandCount?: number; // 6..24 iso-elevation contour rings
+  showEdgeSeam?: boolean;
+}
+
+export interface CncProfilingTabsConfig {
+  enabled: boolean;
+  count: number; // 2..8 holding tabs around perimeter
+  widthMm: number; // 3..14 mm
+  heightMm: number; // 1.5..5.5 mm
+  style: CncTabStyle;
+  offsetShiftPct: number; // 0..100 shift tab positions along loop
+}
+
 export interface SculptState {
   enabled: boolean;
   planes: SubdividingPlane[];
@@ -221,6 +258,7 @@ export interface SculptState {
   activePlaneId: string | null;
   trimStartT: number; // 0..0.45 clip start
   trimEndT: number; // 0.55..1.0 clip end
+  remesh?: RemeshConfig;
 }
 
 export interface DesignParameters {
@@ -238,6 +276,7 @@ export interface DesignParameters {
   symmetry: boolean; // default true
   hasSlots?: boolean; // For brewery/stirrer utensils
   slotCount?: number;
+  cncTabs?: CncProfilingTabsConfig;
   // Bakery Peel & Hanging Perforation features
   bladeShape?: "oval" | "rectangular" | "round_boule" | "long_loader" | "chisel_nose";
   hasHangingHole?: boolean; // Perforation at the end of the stick
