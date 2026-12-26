@@ -170,12 +170,22 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     ctx.clearRect(0, 0, width, height);
 
-    // Subtle dark slate atelier background
-    ctx.fillStyle = "#0c0a09";
-    ctx.fillRect(0, 0, width, height);
-
+    // Warm slate-walnut atelier drafting mat with subtle radial spotlight
     const centerX = width / 2 + panOffset.x;
     const centerY = height / 2 + panOffset.y;
+    const bgGrad = ctx.createRadialGradient(
+      centerX,
+      centerY,
+      20,
+      centerX,
+      centerY,
+      Math.max(width, height) * 0.72
+    );
+    bgGrad.addColorStop(0, "#181412");
+    bgGrad.addColorStop(0.55, "#100d0b");
+    bgGrad.addColorStop(1, "#090706");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
 
     if (displaySettings.showGrid) {
       const gridSpacingMm = gridSettings.spacing || 10;

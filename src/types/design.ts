@@ -295,10 +295,87 @@ export interface DesignParameters {
   surfacePattern?: SurfacePatternConfig;
   // Direct 3D Sculpt & Subdividing Plane Deformations
   sculptState?: SculptState;
+  // Multi-Stock Machining Table, Custom Toolset & Cockpit HUD State (persisted with project)
+  tableSetup?: TableSetupConfig;
   // Material science & Craftsmanship
   woodSpecies?: string;
   grainOrientation?: string;
   wallThickness?: number;
+}
+
+export type TableClampStyle = "corner_l" | "low_profile" | "vacuum" | "none";
+export type TableToolKind =
+  | "caliper"
+  | "carving_knife"
+  | "hook_knife"
+  | "end_mill"
+  | "ball_nose"
+  | "v_bit"
+  | "dowel_jig"
+  | "sandpaper_pad"
+  | "square"
+  | "brass_compass";
+export type TableDeckTheme = "cockpit_alloy" | "atelier_wood" | "slate_grid";
+
+export type WorkOffsetOrigin = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";
+
+export interface StockMachiningProfile {
+  machineId: "desktop_3018" | "hobby_belt" | "prosumer_leadscrew" | "industrial_vfd";
+  toolType: "ball_nose" | "tapered_ball" | "upcut_spiral" | "downcut_spiral" | "compression" | "v_bit";
+  toolDiameterMm: number;
+  flutes: number;
+  rpm: number;
+  feedMmMin: number;
+  stepoverPct: number;
+  passDepthMm?: number;
+  dustCollectorOn?: boolean;
+}
+
+export interface SafetyChecklistState {
+  ppeDust: boolean;
+  clampsChecked: boolean;
+  originZeroed: boolean;
+  colletTorqued: boolean;
+  dryRunClear: boolean;
+}
+
+export interface CustomStockItem {
+  id: string;
+  name: string;
+  woodId: string;
+  lengthMm: number;
+  widthMm: number;
+  thicknessMm: number;
+  offsetX: number;
+  offsetZ: number;
+  rotationDeg: number;
+  isActive: boolean;
+  visible?: boolean;
+  originCode?: WorkOffsetOrigin;
+  clampStyle: TableClampStyle;
+  machining?: StockMachiningProfile;
+}
+
+export interface CustomTableTool {
+  id: string;
+  name: string;
+  kind: TableToolKind;
+  offsetX: number;
+  offsetZ: number;
+  rotationDeg: number;
+  visible: boolean;
+}
+
+export interface TableSetupConfig {
+  deckTheme: TableDeckTheme;
+  showCockpitGrid: boolean;
+  showTelemetryHud: boolean;
+  showCrossSectionHud: boolean;
+  shadeInactiveStocks?: boolean;
+  crossSectionT: number; // 0..1 longitudinal section plane
+  safetyChecklist?: SafetyChecklistState;
+  stocks: CustomStockItem[];
+  tools: CustomTableTool[];
 }
 
 export interface TransformState {

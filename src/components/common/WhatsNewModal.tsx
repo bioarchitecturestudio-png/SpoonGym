@@ -9,6 +9,16 @@ interface WhatsNewModalProps {
 
 const RELEASES = [
   {
+    version: "v1.1",
+    title: "Mach3 Layer Trace, Collision Checking & G-Code Import",
+    items: [
+      "New Mach3 Sim layer-by-layer trace mode with Z-slice cutting plane, isolated/stacked views, and single-layer replay.",
+      "External Mach3 (.tap) and GRBL (.nc/.gcode) importer with G20/G21, G90/G91, G2/G3 arc linearization, and auto slice detection.",
+      "Deterministic collision checker detecting fixture clamp hits, spoilboard floor over-cuts, low rapid strikes, and surface gouges with 3D beacons.",
+      "Compact floating Mach3 DRO readout card with live feed-rate override (50%–150%), keyboard shortcuts, and smart virtual woodcraft context.",
+    ],
+  },
+  {
     version: "v1.0",
     title: "SpoonGym — Generative spoon generator",
     items: [
@@ -91,7 +101,7 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
           <span className="text-[10.5px] font-bold uppercase tracking-[0.14em]">
             What&apos;s New
           </span>
-          <span className={`text-[8.5px] ${muted}`}>· v1.0</span>
+          <span className={`text-[8.5px] ${muted}`}>· v1.1</span>
         </div>
         <button
           onClick={onClose}

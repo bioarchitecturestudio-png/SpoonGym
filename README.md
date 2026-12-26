@@ -117,7 +117,9 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 | **Stress Simulation Heatmap & Section Bending HUD** | Stable | Euler-Bernoulli solver with live cross-section bowtie & iso-stress bands |
 | **Grain-Angle Strength Optimizer (Hankinson)** | Stable | Live `-45°..+45°` 3D wood fiber overlay synced to anisotropic $E(\theta)$ and $\text{MOR}(\theta)$ |
 | **8-Species Wood Structural Dataset** | Stable | USDA *Wood Handbook* kiln-dried values synced to FEA & CNC calculator |
-| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | Metric GRBL/LinuxCNC `.nc` toolpaths, `Rough`/`Semi`/`Finish`/`Cutout`, profiling tabs, Seq A/B flip |
+| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | GRBL, Mach3 (`.tap`), and MASSO output; `Raster`/`Cross`/`Contour` strategies; `Pass`/`Quality`/`Feed`/`Z-Depth` color maps; `G54` origin, `M8` dust collector & corner fixture clamps |
+| **Mach3 Layer-by-Layer Trace, Collision Checker & External Import** | Stable | Translucent Z-slice plane, isolated/stacked layer stepper, external `.tap`/`.nc` parser (`G20`/`G91`/`G2`/`G3`), clamp/floor/rapid/gouge 3D beacons, floating Mach3 DRO with live feed override (`50%–150%`), shortcuts & `npm run test:gcode` |
+| **Smart Virtual Woodcraft Studio Context** | Stable | Procedural atelier workbench stage, USDA Hailwood-Horrobin EMC climate model, radial/tangential wood movement, and archetype craft alerts |
 | **Animated Subtractive Cutting Simulation** | Stable | Heightfield wood removal (`Solid`/`X-Ray`/`Ghost`) with cavity AO, chip spray & live removed cm³ |
 | **Local Zero-Token Fabrication Advisor** | Stable | 100% offline deterministic woodcraft/CNC checks, one-click fixes & PII-redacted compact agent brief |
 | **Security & Privacy Hardening** | Stable | Size-capped safe JSON import with prototype-key stripping, plain-text annotation sanitization & zero hardcoded personal contact records |

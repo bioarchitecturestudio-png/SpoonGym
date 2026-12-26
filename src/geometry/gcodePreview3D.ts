@@ -6,11 +6,22 @@ import {
   GcodeProgram,
 } from "../analysis/gcodeToolpathEngine";
 import { CncToolType } from "../analysis/cncMachiningCalculator";
+import { GcodeCollisionReport } from "../analysis/gcodeVerificationEngine";
+
+export type GcodeColorMode = "pass" | "quality" | "feed" | "depth";
+
+export interface GcodeLayerTraceOptions {
+  enabled: boolean;
+  activeLayer: number;
+  isolateLayer: boolean;
+  showSlicePlane: boolean;
+}
 
 export interface GcodePreviewLayerHandle {
   lineObj: THREE.LineSegments;
   ghostObj: THREE.LineSegments;
   moveIndices: number[]; // maps segment idx -> program move index
+  baseOpacity: number;
 }
 
 export interface GcodePreviewHandles {
@@ -22,6 +33,20 @@ export interface GcodePreviewHandles {
   cutHaloMesh: THREE.Mesh;
   cutHaloMat: THREE.MeshBasicMaterial;
   datumGroup: THREE.Group;
+  clampsGroup: THREE.Group;
+  clampMats: THREE.MeshStandardMaterial[];
+  baseClampColor: number;
+  collisionGroup: THREE.Group;
+  zDropLine: THREE.Line;
+  zDropMat: THREE.LineBasicMaterial;
+  // Layer-by-layer Mach3 trace simulation visuals
+  layerTraceLine: THREE.LineSegments;
+  layerGhostLine: THREE.LineSegments;
+  layerPlaneGroup: THREE.Group;
+  layerPlaneMat: THREE.MeshBasicMaterial;
+  layerPlaneEdgeMat: THREE.LineBasicMaterial;
+  loadedLayerIndex: number;
+  loadedLayerMoveCount: number;
   isSeqB: boolean;
 }
 
@@ -96,10 +121,49 @@ export function getGcodePalette(
   };
 }
 
+const _tmpCol = new THREE.Color();
+
+function getMoveColorRgb(
+  m: GcodeMove,
+  colorMode: GcodeColorMode,
+  fallbackHex: number,
+  program: GcodeProgram
+): [number, number, number] {
+  if (colorMode === "pass") {
+    _tmpCol.setHex(fallbackHex);
+    return [_tmpCol.r, _tmpCol.g, _tmpCol.b];
+  }
+  if (colorMode === "quality") {
+    if (m.qualityGrade === "fine") _tmpCol.setHex(0x10b981);
+    else if (m.qualityGrade === "optimal") _tmpCol.setHex(0x0284c7);
+    else if (m.qualityGrade === "heavy") _tmpCol.setHex(0xf59e0b);
+    else if (m.qualityGrade === "risk") _tmpCol.setHex(0xef4444);
+    else _tmpCol.setHex(0x94a3b8);
+    return [_tmpCol.r, _tmpCol.g, _tmpCol.b];
+  }
+  if (colorMode === "feed") {
+    if (m.kind === "rapid") {
+      _tmpCol.setHex(0xe879f9);
+      return [_tmpCol.r, _tmpCol.g, _tmpCol.b];
+    }
+    const span = Math.max(100, program.maxFeedMmMin - program.minFeedMmMin);
+    const t = Math.max(0, Math.min(1, (m.feedMmMin - program.minFeedMmMin) / span));
+    _tmpCol.setHSL(0.62 - t * 0.54, 0.85, 0.52);
+    return [_tmpCol.r, _tmpCol.g, _tmpCol.b];
+  }
+  // depth mode: shallow (cyan) -> deep concavity (amber/rose)
+  const zSpan = Math.max(1, program.zMaxMm - program.zMinMm);
+  const t = Math.max(0, Math.min(1, (m.cncZ - program.zMinMm) / zSpan));
+  _tmpCol.setHSL(0.03 + t * 0.58, 0.82, 0.52);
+  return [_tmpCol.r, _tmpCol.g, _tmpCol.b];
+}
+
 function buildLayerHandle(
   name: string,
   coords: number[],
+  colors: number[],
   moveIndices: number[],
+  useVertexColors: boolean,
   color: number,
   opacity: number,
   ghostColor: number,
@@ -108,10 +172,14 @@ function buildLayerHandle(
 ): GcodePreviewLayerHandle {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(coords, 3));
+  if (useVertexColors && colors.length === coords.length) {
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  }
   geo.setDrawRange(0, 0);
 
   const mat = new THREE.LineBasicMaterial({
-    color,
+    color: useVertexColors ? 0xffffff : color,
+    vertexColors: useVertexColors,
     transparent: true,
     opacity,
     depthWrite: false,
@@ -121,7 +189,6 @@ function buildLayerHandle(
   lineObj.name = name;
   lineObj.renderOrder = renderOrder;
 
-  // Faint ghost of upcoming moves sharing exact geometry buffer
   const ghostMat = new THREE.LineBasicMaterial({
     color: ghostColor,
     transparent: true,
@@ -136,7 +203,7 @@ function buildLayerHandle(
   ghostObj.name = `${name}_ghost`;
   ghostObj.renderOrder = renderOrder - 1;
 
-  return { lineObj, ghostObj, moveIndices };
+  return { lineObj, ghostObj, moveIndices, baseOpacity: opacity };
 }
 
 /**
@@ -155,41 +222,103 @@ function countSegmentsUpTo(moveIndices: number[], activeIndex: number): number {
 }
 
 /**
- * Builds the complete interactive 3-axis G-code preview overlay:
- * - Active + ghost upcoming layers per pass (rough, semi, finish, cutout, rapids, plunges)
- * - Multi-part procedural spindle/collet/router-bit head assembly positioned at active cut tip
- * - G54 coordinate zero datum crosshair at stock origin
+ * Builds 4 low-profile anodized CNC corner hold-down L-clamps around the stock perimeter.
+ */
+function createStockFixtureClamps(
+  bounds: GcodeProgram["stockBounds"],
+  isLightStage: boolean,
+  isWarmMineral: boolean
+): { clamps: THREE.Group; clampMats: THREE.MeshStandardMaterial[]; baseClampColor: number } {
+  const clamps = new THREE.Group();
+  clamps.name = "gcode_fixture_clamps";
+
+  const baseClampColor = isWarmMineral ? 0x4b413c : isLightStage ? 0x334155 : 0x64748b;
+  const boltMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a46a,
+    roughness: 0.28,
+    metalness: 0.88,
+  });
+
+  const barGeo = new THREE.BoxGeometry(16, 4.2, 7.5);
+  const footGeo = new THREE.BoxGeometry(7.5, Math.max(8, bounds.topY - bounds.bottomY + 4), 7.5);
+  const boltGeo = new THREE.CylinderGeometry(2.1, 2.1, 3.2, 12);
+
+  const corners: Array<[number, number, number]> = [
+    [bounds.minX, bounds.minZ, -1],
+    [bounds.maxX, bounds.minZ, -1],
+    [bounds.minX, bounds.maxZ, 1],
+    [bounds.maxX, bounds.maxZ, 1],
+  ];
+
+  const clampMats: THREE.MeshStandardMaterial[] = [];
+  const yTop = bounds.topY + 2.1;
+  const footH = Math.max(8, bounds.topY - bounds.bottomY + 4);
+  for (let i = 0; i < corners.length; i++) {
+    const [cx, cz, zSign] = corners[i];
+    const xSign = cx < (bounds.minX + bounds.maxX) * 0.5 ? -1 : 1;
+    const mat = new THREE.MeshStandardMaterial({
+      color: baseClampColor,
+      roughness: 0.36,
+      metalness: 0.78,
+    });
+    clampMats.push(mat);
+
+    const grp = new THREE.Group();
+    grp.name = `gcode_clamp_${i}`;
+    grp.position.set(cx + xSign * 2, yTop, cz + zSign * 2);
+
+    const bar = new THREE.Mesh(barGeo, mat);
+    bar.position.set(xSign * 4, 0, zSign * 1.5);
+    grp.add(bar);
+
+    const foot = new THREE.Mesh(footGeo, mat);
+    foot.position.set(xSign * 9.5, -footH * 0.5 + 1.5, zSign * 1.5);
+    grp.add(foot);
+
+    const bolt = new THREE.Mesh(boltGeo, boltMat);
+    bolt.position.set(xSign * 9.5, 3.1, zSign * 1.5);
+    grp.add(bolt);
+
+    clamps.add(grp);
+  }
+  return { clamps, clampMats, baseClampColor };
+}
+
+/**
+ * Builds the complete interactive 3-axis G-code preview overlay with quality colorization,
+ * multi-part spindle head, Z-drop depth hairline, G54 datum crosshair, and fixture clamps.
  */
 export function createGcodePreview3DGroup(
   program: GcodeProgram,
   toolType: CncToolType,
   isLightStage: boolean,
-  isWarmMineral: boolean
+  isWarmMineral: boolean,
+  colorMode: GcodeColorMode = "pass"
 ): GcodePreviewHandles {
   const palette = getGcodePalette(isLightStage, isWarmMineral);
+  const useVertexColors = colorMode !== "pass";
   const group = new THREE.Group();
   group.name = "gcode_preview_overlay";
 
   const buckets: Record<
     GcodePassType | "rapid" | "plunge",
-    { coords: number[]; moveIndices: number[] }
+    { coords: number[]; colors: number[]; moveIndices: number[] }
   > = {
-    rough: { coords: [], moveIndices: [] },
-    semi: { coords: [], moveIndices: [] },
-    finish: { coords: [], moveIndices: [] },
-    cutout: { coords: [], moveIndices: [] },
-    rapid: { coords: [], moveIndices: [] },
-    plunge: { coords: [], moveIndices: [] },
+    rough: { coords: [], colors: [], moveIndices: [] },
+    semi: { coords: [], colors: [], moveIndices: [] },
+    finish: { coords: [], colors: [], moveIndices: [] },
+    cutout: { coords: [], colors: [], moveIndices: [] },
+    rapid: { coords: [], colors: [], moveIndices: [] },
+    plunge: { coords: [], colors: [], moveIndices: [] },
   };
 
   for (const m of program.moves) {
-    const target =
-      m.kind === "rapid"
-        ? buckets.rapid
-        : m.kind === "plunge"
-        ? buckets.plunge
-        : buckets[m.pass];
+    const key =
+      m.kind === "rapid" ? "rapid" : m.kind === "plunge" ? "plunge" : m.pass;
+    const target = buckets[key];
+    const [r, g, b] = getMoveColorRgb(m, colorMode, palette[key], program);
     target.coords.push(m.x0, m.y0, m.z0, m.x1, m.y1, m.z1);
+    target.colors.push(r, g, b, r, g, b);
     target.moveIndices.push(m.index);
   }
 
@@ -197,9 +326,11 @@ export function createGcodePreview3DGroup(
     rough: buildLayerHandle(
       "gcode_rough",
       buckets.rough.coords,
+      buckets.rough.colors,
       buckets.rough.moveIndices,
+      useVertexColors,
       palette.rough,
-      isLightStage ? 0.78 : 0.72,
+      isLightStage ? 0.82 : 0.78,
       palette.ghost,
       isLightStage ? 0.14 : 0.1,
       6
@@ -207,9 +338,11 @@ export function createGcodePreview3DGroup(
     semi: buildLayerHandle(
       "gcode_semi",
       buckets.semi.coords,
+      buckets.semi.colors,
       buckets.semi.moveIndices,
+      useVertexColors,
       palette.semi,
-      isLightStage ? 0.82 : 0.76,
+      isLightStage ? 0.86 : 0.82,
       palette.ghost,
       isLightStage ? 0.14 : 0.1,
       7
@@ -217,9 +350,11 @@ export function createGcodePreview3DGroup(
     finish: buildLayerHandle(
       "gcode_finish",
       buckets.finish.coords,
+      buckets.finish.colors,
       buckets.finish.moveIndices,
+      useVertexColors,
       palette.finish,
-      isLightStage ? 0.92 : 0.88,
+      isLightStage ? 0.94 : 0.9,
       palette.ghost,
       isLightStage ? 0.12 : 0.08,
       8
@@ -227,9 +362,11 @@ export function createGcodePreview3DGroup(
     cutout: buildLayerHandle(
       "gcode_cutout",
       buckets.cutout.coords,
+      buckets.cutout.colors,
       buckets.cutout.moveIndices,
+      useVertexColors,
       palette.cutout,
-      isLightStage ? 0.86 : 0.82,
+      isLightStage ? 0.9 : 0.86,
       palette.ghost,
       isLightStage ? 0.14 : 0.1,
       9
@@ -239,7 +376,9 @@ export function createGcodePreview3DGroup(
   const rapidLayer = buildLayerHandle(
     "gcode_rapids",
     buckets.rapid.coords,
+    buckets.rapid.colors,
     buckets.rapid.moveIndices,
+    useVertexColors,
     palette.rapid,
     isLightStage ? 0.42 : 0.36,
     palette.rapid,
@@ -250,9 +389,11 @@ export function createGcodePreview3DGroup(
   const plungeLayer = buildLayerHandle(
     "gcode_plunges",
     buckets.plunge.coords,
+    buckets.plunge.colors,
     buckets.plunge.moveIndices,
+    useVertexColors,
     palette.plunge,
-    0.72,
+    0.76,
     palette.ghost,
     0.08,
     5
@@ -441,6 +582,130 @@ export function createGcodePreview3DGroup(
     group.add(tabGroup);
   }
 
+  // --- Anodized Corner Hold-Down Fixture Clamps ---
+  const { clamps: clampsGroup, clampMats, baseClampColor } = createStockFixtureClamps(
+    program.stockBounds,
+    isLightStage,
+    isWarmMineral
+  );
+  group.add(clampsGroup);
+
+  // --- Collision & Gouge Warning Beacons Container ---
+  const collisionGroup = new THREE.Group();
+  collisionGroup.name = "gcode_collision_beacons";
+  group.add(collisionGroup);
+
+  // --- Live Vertical Z-Drop Depth Hairline (cutter tip to stock reference plane) ---
+  const zDropGeo = new THREE.BufferGeometry();
+  zDropGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3)
+  );
+  const zDropMat = new THREE.LineBasicMaterial({
+    color: palette.haloCut,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const zDropLine = new THREE.Line(zDropGeo, zDropMat);
+  zDropLine.name = "gcode_z_drop_hairline";
+  zDropLine.renderOrder = 13;
+  zDropLine.visible = false;
+  group.add(zDropLine);
+
+  // --- Layer-by-Layer Mach3 Trace Line Buffers (zero-GC pre-allocated) ---
+  let maxLayerMoves = 1;
+  for (const lay of program.layers) {
+    if (lay.moveCount > maxLayerMoves) maxLayerMoves = lay.moveCount;
+  }
+  const layerPosArray = new Float32Array(maxLayerMoves * 6);
+  const layerPosAttr = new THREE.BufferAttribute(layerPosArray, 3);
+  layerPosAttr.setUsage(THREE.DynamicDrawUsage);
+
+  const layerTraceColor = isWarmMineral ? 0x0f766e : isLightStage ? 0x059669 : 0x10b981;
+  const layerTraceGeo = new THREE.BufferGeometry();
+  layerTraceGeo.setAttribute("position", layerPosAttr);
+  layerTraceGeo.setDrawRange(0, 0);
+  const layerTraceMat = new THREE.LineBasicMaterial({
+    color: layerTraceColor,
+    transparent: true,
+    opacity: 0.98,
+    depthWrite: false,
+  });
+  const layerTraceLine = new THREE.LineSegments(layerTraceGeo, layerTraceMat);
+  layerTraceLine.name = "gcode_layer_trace_active";
+  layerTraceLine.renderOrder = 11;
+  layerTraceLine.visible = false;
+  group.add(layerTraceLine);
+
+  const layerGhostGeo = new THREE.BufferGeometry();
+  layerGhostGeo.setAttribute("position", layerPosAttr);
+  layerGhostGeo.setDrawRange(0, 0);
+  const layerGhostMat = new THREE.LineBasicMaterial({
+    color: isLightStage ? 0x0d9488 : 0x34d399,
+    transparent: true,
+    opacity: 0.3,
+    depthWrite: false,
+  });
+  const layerGhostLine = new THREE.LineSegments(layerGhostGeo, layerGhostMat);
+  layerGhostLine.name = "gcode_layer_trace_ghost";
+  layerGhostLine.renderOrder = 10;
+  layerGhostLine.visible = false;
+  group.add(layerGhostLine);
+
+  // --- Horizontal Translucent Z-Slice Plane across the wood stock ---
+  const b = program.stockBounds;
+  const planeW = Math.max(20, b.maxX - b.minX + 12);
+  const planeD = Math.max(20, b.maxZ - b.minZ + 12);
+  const layerPlaneGroup = new THREE.Group();
+  layerPlaneGroup.name = "gcode_layer_slice_plane";
+  layerPlaneGroup.position.set((b.minX + b.maxX) * 0.5, b.topY, (b.minZ + b.maxZ) * 0.5);
+  layerPlaneGroup.visible = false;
+
+  const sliceGeo = new THREE.PlaneGeometry(planeW, planeD);
+  sliceGeo.rotateX(-Math.PI / 2);
+  const layerPlaneMat = new THREE.MeshBasicMaterial({
+    color: layerTraceColor,
+    transparent: true,
+    opacity: isLightStage ? 0.08 : 0.1,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const sliceMesh = new THREE.Mesh(sliceGeo, layerPlaneMat);
+  sliceMesh.renderOrder = 9;
+  layerPlaneGroup.add(sliceMesh);
+
+  const sliceEdgesGeo = new THREE.EdgesGeometry(sliceGeo);
+  const layerPlaneEdgeMat = new THREE.LineBasicMaterial({
+    color: layerTraceColor,
+    transparent: true,
+    opacity: isLightStage ? 0.58 : 0.72,
+    depthWrite: false,
+  });
+  const sliceEdges = new THREE.LineSegments(sliceEdgesGeo, layerPlaneEdgeMat);
+  sliceEdges.renderOrder = 10;
+  layerPlaneGroup.add(sliceEdges);
+
+  // Subtle corner calibration crosshairs on the slice plane
+  const tickLen = 7;
+  const hw = planeW * 0.5;
+  const hd = planeD * 0.5;
+  const tickPts: number[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = sx * hw;
+      const cz = sz * hd;
+      tickPts.push(cx, 0, cz, cx - sx * tickLen, 0, cz);
+      tickPts.push(cx, 0, cz, cx, 0, cz - sz * tickLen);
+    }
+  }
+  const tickGeo = new THREE.BufferGeometry();
+  tickGeo.setAttribute("position", new THREE.Float32BufferAttribute(tickPts, 3));
+  const tickLines = new THREE.LineSegments(tickGeo, layerPlaneEdgeMat);
+  tickLines.renderOrder = 11;
+  layerPlaneGroup.add(tickLines);
+  group.add(layerPlaneGroup);
+
   return {
     group,
     passLayers,
@@ -450,12 +715,110 @@ export function createGcodePreview3DGroup(
     cutHaloMesh,
     cutHaloMat,
     datumGroup,
+    clampsGroup,
+    clampMats,
+    baseClampColor,
+    collisionGroup,
+    zDropLine,
+    zDropMat,
+    layerTraceLine,
+    layerGhostLine,
+    layerPlaneGroup,
+    layerPlaneMat,
+    layerPlaneEdgeMat,
+    loadedLayerIndex: -1,
+    loadedLayerMoveCount: 0,
     isSeqB,
   };
 }
 
 /**
- * O(log n) zero-GC update of G-code preview progress, pass filters, rapid toggle, and spindle head pose.
+ * Rebuilds lightweight 3D collision & warning beacons and tints colliding fixture clamps crimson.
+ */
+export function syncGcodeCollisionMarkers(
+  handles: GcodePreviewHandles,
+  report: GcodeCollisionReport | null,
+  showMarkers: boolean
+): void {
+  const cg = handles.collisionGroup;
+  const oldGeos = new Set<THREE.BufferGeometry>();
+  const oldMats = new Set<THREE.Material>();
+  while (cg.children.length > 0) {
+    const ch = cg.children[0];
+    ch.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry;
+      if (g) oldGeos.add(g);
+      const m = (o as THREE.Mesh).material;
+      if (Array.isArray(m)) m.forEach((mm) => oldMats.add(mm));
+      else if (m) oldMats.add(m);
+    });
+    cg.remove(ch);
+  }
+  oldGeos.forEach((g) => g.dispose());
+  oldMats.forEach((m) => m.dispose());
+
+  // Reset clamp tinting first
+  handles.clampMats.forEach((mat) => {
+    mat.color.setHex(handles.baseClampColor);
+    mat.emissive.setHex(0x000000);
+    mat.emissiveIntensity = 0;
+  });
+
+  if (!report) {
+    cg.visible = false;
+    return;
+  }
+
+  // Highlight colliding clamps immediately
+  for (const cid of report.collidingClampIds) {
+    const mat = handles.clampMats[cid];
+    if (mat) {
+      mat.color.setHex(0xdc2626);
+      mat.emissive.setHex(0x7f1d1d);
+      mat.emissiveIntensity = 0.55;
+    }
+  }
+
+  cg.visible = showMarkers && report.events.length > 0;
+  if (!cg.visible) return;
+
+  const diamondGeo = new THREE.OctahedronGeometry(2.6, 0);
+  const ringGeo = new THREE.RingGeometry(3.3, 4.4, 20);
+  ringGeo.rotateX(-Math.PI / 2);
+
+  const errMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const warnMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const cap = Math.min(report.events.length, 48);
+  for (let i = 0; i < cap; i++) {
+    const ev = report.events[i];
+    const mat = ev.severity === "error" ? errMat : warnMat;
+    const beacon = new THREE.Mesh(diamondGeo, mat);
+    beacon.position.set(ev.x, ev.y, ev.z);
+    beacon.renderOrder = 16;
+    cg.add(beacon);
+
+    const ring = new THREE.Mesh(ringGeo, mat);
+    ring.position.set(ev.x, ev.y + 0.3, ev.z);
+    ring.renderOrder = 15;
+    cg.add(ring);
+  }
+}
+
+/**
+ * O(log n) zero-GC update of G-code preview progress, pass filters, fixture clamps, Z-drop hairline, layer-by-layer Mach3 trace, and spindle pose.
  */
 export function updateGcodePreviewProgress(
   handles: GcodePreviewHandles,
@@ -463,43 +826,129 @@ export function updateGcodePreviewProgress(
   activeIndex: number,
   visibility: GcodePassVisibility,
   isLightStage: boolean,
-  isWarmMineral: boolean
+  isWarmMineral: boolean,
+  layerTrace?: GcodeLayerTraceOptions
 ): GcodeMove | null {
   const palette = getGcodePalette(isLightStage, isWarmMineral);
   const totalMoves = program.moves.length;
   if (totalMoves === 0) return null;
 
   const clampedIdx = Math.max(0, Math.min(totalMoves - 1, Math.round(activeIndex)));
+  const useLayerTrace = Boolean(layerTrace?.enabled && program.layers.length > 0);
+  const activeLayerObj = useLayerTrace
+    ? program.layers[
+        Math.max(0, Math.min(program.layers.length - 1, layerTrace!.activeLayer))
+      ]
+    : null;
 
   const passKeys: GcodePassType[] = ["rough", "semi", "finish", "cutout"];
+  const isolate = Boolean(useLayerTrace && layerTrace?.isolateLayer);
+  const baseCutoffIdx =
+    useLayerTrace && activeLayerObj ? Math.max(-1, activeLayerObj.startIndex - 1) : clampedIdx;
+
   for (const key of passKeys) {
     const h = handles.passLayers[key];
-    const isVis = visibility[key];
+    const isVis = isolate ? false : visibility[key];
     h.lineObj.visible = isVis;
-    h.ghostObj.visible = isVis;
+    h.ghostObj.visible = useLayerTrace ? false : isVis;
+    const mat = h.lineObj.material as THREE.LineBasicMaterial;
+    mat.opacity = useLayerTrace ? Math.min(h.baseOpacity, 0.28) : h.baseOpacity;
     if (isVis) {
-      const segs = countSegmentsUpTo(h.moveIndices, clampedIdx);
+      const segs =
+        baseCutoffIdx < 0 ? 0 : countSegmentsUpTo(h.moveIndices, Math.min(clampedIdx, baseCutoffIdx));
       h.lineObj.geometry.setDrawRange(0, segs * 2);
     }
   }
 
   // Rapids & plunges
-  const showRapids = visibility.rapids;
+  const showRapids = isolate ? false : visibility.rapids;
   handles.rapidLayer.lineObj.visible = showRapids;
-  handles.rapidLayer.ghostObj.visible = showRapids;
+  handles.rapidLayer.ghostObj.visible = useLayerTrace ? false : showRapids;
+  const rapidMat = handles.rapidLayer.lineObj.material as THREE.LineBasicMaterial;
+  rapidMat.opacity = useLayerTrace ? 0.16 : handles.rapidLayer.baseOpacity;
   if (showRapids) {
-    const segs = countSegmentsUpTo(handles.rapidLayer.moveIndices, clampedIdx);
+    const segs =
+      baseCutoffIdx < 0
+        ? 0
+        : countSegmentsUpTo(handles.rapidLayer.moveIndices, Math.min(clampedIdx, baseCutoffIdx));
     handles.rapidLayer.lineObj.geometry.setDrawRange(0, segs * 2);
   }
 
   const anyCutVis =
-    visibility.rough || visibility.semi || visibility.finish || visibility.cutout;
+    !isolate && (visibility.rough || visibility.semi || visibility.finish || visibility.cutout);
   handles.plungeLayer.lineObj.visible = anyCutVis;
-  handles.plungeLayer.ghostObj.visible = anyCutVis;
+  handles.plungeLayer.ghostObj.visible = useLayerTrace ? false : anyCutVis;
+  const plungeMat = handles.plungeLayer.lineObj.material as THREE.LineBasicMaterial;
+  plungeMat.opacity = useLayerTrace ? 0.24 : handles.plungeLayer.baseOpacity;
   if (anyCutVis) {
-    const segs = countSegmentsUpTo(handles.plungeLayer.moveIndices, clampedIdx);
+    const segs =
+      baseCutoffIdx < 0
+        ? 0
+        : countSegmentsUpTo(handles.plungeLayer.moveIndices, Math.min(clampedIdx, baseCutoffIdx));
     handles.plungeLayer.lineObj.geometry.setDrawRange(0, segs * 2);
   }
+
+  // Active Layer-by-Layer Mach3 Trace & Horizontal Z-Slice Plane
+  if (useLayerTrace && activeLayerObj) {
+    if (handles.loadedLayerIndex !== activeLayerObj.index) {
+      const posAttr = handles.layerTraceLine.geometry.getAttribute(
+        "position"
+      ) as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      let writeIdx = 0;
+      for (let i = activeLayerObj.startIndex; i <= activeLayerObj.endIndex; i++) {
+        const m = program.moves[i];
+        if (!m) break;
+        arr[writeIdx++] = m.x0;
+        arr[writeIdx++] = m.y0;
+        arr[writeIdx++] = m.z0;
+        arr[writeIdx++] = m.x1;
+        arr[writeIdx++] = m.y1;
+        arr[writeIdx++] = m.z1;
+      }
+      posAttr.needsUpdate = true;
+      handles.loadedLayerIndex = activeLayerObj.index;
+      handles.loadedLayerMoveCount = writeIdx / 6;
+    }
+
+    const totalInLayer = handles.loadedLayerMoveCount;
+    const tracedInLayer =
+      clampedIdx < activeLayerObj.startIndex
+        ? 0
+        : clampedIdx >= activeLayerObj.endIndex
+        ? totalInLayer
+        : Math.min(totalInLayer, clampedIdx - activeLayerObj.startIndex + 1);
+
+    handles.layerGhostLine.visible = true;
+    handles.layerGhostLine.geometry.setDrawRange(0, totalInLayer * 2);
+    handles.layerTraceLine.visible = true;
+    handles.layerTraceLine.geometry.setDrawRange(0, tracedInLayer * 2);
+
+    // Color-code the slice plane gently by pass type
+    const sliceHex =
+      activeLayerObj.pass === "rough"
+        ? 0xd97706
+        : activeLayerObj.pass === "semi"
+        ? 0x0284c7
+        : activeLayerObj.pass === "cutout"
+        ? 0x059669
+        : isLightStage
+        ? 0x0d9488
+        : 0x10b981;
+    handles.layerPlaneMat.color.setHex(sliceHex);
+    handles.layerPlaneEdgeMat.color.setHex(sliceHex);
+    (handles.layerTraceLine.material as THREE.LineBasicMaterial).color.setHex(sliceHex);
+    (handles.layerGhostLine.material as THREE.LineBasicMaterial).color.setHex(sliceHex);
+    handles.layerPlaneGroup.position.y = activeLayerObj.worldY;
+    handles.layerPlaneGroup.visible = Boolean(layerTrace?.showSlicePlane);
+  } else {
+    handles.layerTraceLine.visible = false;
+    handles.layerGhostLine.visible = false;
+    handles.layerPlaneGroup.visible = false;
+  }
+
+  // Fixture clamps visibility
+  handles.clampsGroup.visible = visibility.clamps;
 
   // Move spindle head directly to active move endpoint
   const move = program.moves[clampedIdx];
@@ -511,11 +960,30 @@ export function updateGcodePreviewProgress(
         ? palette.haloRapid
         : move.kind === "plunge"
         ? palette.haloPlunge
+        : useLayerTrace
+        ? 0x10b981
         : palette.haloCut;
     handles.cutHaloMat.color.setHex(haloHex);
-    handles.cutHaloMat.opacity = move.kind === "rapid" ? 0.35 : 0.78;
-    const s = move.kind === "plunge" ? 1.35 : move.kind === "rapid" ? 0.85 : 1.05;
+    handles.cutHaloMat.opacity = move.kind === "rapid" ? 0.35 : 0.82;
+    const s = move.kind === "plunge" ? 1.35 : move.kind === "rapid" ? 0.85 : 1.08;
     handles.cutHaloMesh.scale.set(s, s, s);
+
+    // Update live Z-drop depth hairline from tip to opposite stock plane
+    const showZDrop = visibility.zDrop;
+    handles.zDropLine.visible = showZDrop;
+    if (showZDrop) {
+      const floorY = handles.isSeqB ? program.stockTopY : program.stockBottomY;
+      const posAttr = handles.zDropLine.geometry.getAttribute(
+        "position"
+      ) as THREE.BufferAttribute;
+      posAttr.setXYZ(0, move.x1, move.y1, move.z1);
+      posAttr.setXYZ(1, move.x1, floorY, move.z1);
+      posAttr.needsUpdate = true;
+      handles.zDropMat.color.setHex(haloHex);
+      handles.zDropMat.opacity = move.kind === "rapid" ? 0.42 : 0.78;
+    }
+  } else {
+    handles.zDropLine.visible = false;
   }
 
   return move;
