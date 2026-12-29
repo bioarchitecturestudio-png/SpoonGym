@@ -58,6 +58,8 @@ export interface GcodePalette {
   semi: number;
   finish: number;
   cutout: number;
+  hole: number;
+  carve: number;
   rapid: number;
   plunge: number;
   ghost: number;
@@ -79,6 +81,8 @@ export function getGcodePalette(
       semi: 0x5c7c8d,
       finish: 0x3b312d,
       cutout: 0x4f7a65,
+      hole: 0x0d9488,
+      carve: 0xb45309,
       rapid: 0xb97a6c,
       plunge: 0xa16207,
       ghost: 0x8f7f78,
@@ -96,6 +100,8 @@ export function getGcodePalette(
       semi: 0x0284c7,
       finish: 0x0f172a,
       cutout: 0x059669,
+      hole: 0x0891b2,
+      carve: 0x9333ea,
       rapid: 0xe11d48,
       plunge: 0xb45309,
       ghost: 0x64748b,
@@ -112,6 +118,8 @@ export function getGcodePalette(
     semi: 0x38bdf8,
     finish: 0xf8fafc,
     cutout: 0x34d399,
+    hole: 0x2dd4bf,
+    carve: 0xe879f9,
     rapid: 0xfb7185,
     plunge: 0xfbbf24,
     ghost: 0x94a3b8,
@@ -311,6 +319,8 @@ export function createGcodePreview3DGroup(
     semi: { coords: [], colors: [], moveIndices: [] },
     finish: { coords: [], colors: [], moveIndices: [] },
     cutout: { coords: [], colors: [], moveIndices: [] },
+    hole: { coords: [], colors: [], moveIndices: [] },
+    carve: { coords: [], colors: [], moveIndices: [] },
     rapid: { coords: [], colors: [], moveIndices: [] },
     plunge: { coords: [], colors: [], moveIndices: [] },
   };
@@ -373,6 +383,30 @@ export function createGcodePreview3DGroup(
       palette.ghost,
       isLightStage ? 0.14 : 0.1,
       9
+    ),
+    hole: buildLayerHandle(
+      "gcode_hole",
+      buckets.hole.coords,
+      buckets.hole.colors,
+      buckets.hole.moveIndices,
+      useVertexColors,
+      palette.hole,
+      isLightStage ? 0.94 : 0.92,
+      palette.ghost,
+      isLightStage ? 0.16 : 0.12,
+      10
+    ),
+    carve: buildLayerHandle(
+      "gcode_carve",
+      buckets.carve.coords,
+      buckets.carve.colors,
+      buckets.carve.moveIndices,
+      useVertexColors,
+      palette.carve,
+      isLightStage ? 0.96 : 0.94,
+      palette.ghost,
+      isLightStage ? 0.16 : 0.12,
+      11
     ),
   };
 
@@ -880,7 +914,7 @@ export function updateGcodePreviewProgress(
       ]
     : null;
 
-  const passKeys: GcodePassType[] = ["rough", "semi", "finish", "cutout"];
+  const passKeys: GcodePassType[] = ["rough", "semi", "finish", "cutout", "hole", "carve"];
   const isolate = Boolean(useLayerTrace && layerTrace?.isolateLayer);
   const baseCutoffIdx =
     useLayerTrace && activeLayerObj ? Math.max(-1, activeLayerObj.startIndex - 1) : clampedIdx;
@@ -914,7 +948,13 @@ export function updateGcodePreviewProgress(
   }
 
   const anyCutVis =
-    !isolate && (visibility.rough || visibility.semi || visibility.finish || visibility.cutout);
+    !isolate &&
+    (visibility.rough ||
+      visibility.semi ||
+      visibility.finish ||
+      visibility.cutout ||
+      visibility.hole ||
+      visibility.carve);
   handles.plungeLayer.lineObj.visible = anyCutVis;
   handles.plungeLayer.ghostObj.visible = useLayerTrace ? false : anyCutVis;
   const plungeMat = handles.plungeLayer.lineObj.material as THREE.LineBasicMaterial;
@@ -968,12 +1008,16 @@ export function updateGcodePreviewProgress(
       activeLayerObj.pass === "rough"
         ? 0xd97706
         : activeLayerObj.pass === "semi"
-        ? 0x0284c7
-        : activeLayerObj.pass === "cutout"
-        ? 0x059669
-        : isLightStage
-        ? 0x0d9488
-        : 0x10b981;
+          ? 0x0284c7
+          : activeLayerObj.pass === "cutout"
+            ? 0x059669
+            : activeLayerObj.pass === "hole"
+              ? 0x14b8a6
+              : activeLayerObj.pass === "carve"
+                ? 0xc084fc
+                : isLightStage
+                  ? 0x0d9488
+                  : 0x10b981;
     handles.layerPlaneMat.color.setHex(sliceHex);
     handles.layerPlaneEdgeMat.color.setHex(sliceHex);
     (handles.layerTraceLine.material as THREE.LineBasicMaterial).color.setHex(sliceHex);

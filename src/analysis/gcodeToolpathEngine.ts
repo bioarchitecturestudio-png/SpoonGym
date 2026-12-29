@@ -13,8 +13,18 @@ import {
   computeCncMachining,
 } from "./cncMachiningCalculator";
 import { getWoodStructuralRecord, StructuralWoodId } from "../materials/woodStructuralDataset";
+import {
+  computeHangingHoleSpec,
+  generateHangingHoleCncPath,
+} from "../geometry/hangingHoleEngine";
+import { generateSurfacePatterns } from "../geometry/surfacePatternEngine";
+import { findBestCarvingPlane } from "../geometry/engravingPlaneEngine";
+import {
+  buildCncTextStrokes,
+  buildCncVectorPresetStrokes,
+} from "../export/cncVectorFont";
 
-export type GcodePassType = "rough" | "semi" | "finish" | "cutout";
+export type GcodePassType = "rough" | "semi" | "finish" | "cutout" | "hole" | "carve";
 export type GcodeMoveKind = "rapid" | "plunge" | "cut";
 export type GcodeSequence = "A" | "B";
 export type GcodePostProcessor = "grbl" | "mach3" | "masso" | "linuxcnc" | "marlin";
@@ -32,6 +42,11 @@ export interface GcodeGeneratorOptions {
   stickoutMm?: number;
   dustCollector: boolean;
   safeClearanceMm: number;
+  includeHangingHole?: boolean;
+  includePatternCarve?: boolean;
+  includeTextEngrave?: boolean;
+  engraveDepthMm?: number;
+  engraveFeedMmMin?: number;
 }
 
 export const DEFAULT_GCODE_GENERATOR_OPTIONS: GcodeGeneratorOptions = {
@@ -42,6 +57,11 @@ export const DEFAULT_GCODE_GENERATOR_OPTIONS: GcodeGeneratorOptions = {
   clampStyle: "corner_l",
   dustCollector: true,
   safeClearanceMm: 6,
+  includeHangingHole: true,
+  includePatternCarve: true,
+  includeTextEngrave: true,
+  engraveDepthMm: 0.9,
+  engraveFeedMmMin: 680,
 };
 
 export interface GcodePassVisibility {
@@ -49,6 +69,8 @@ export interface GcodePassVisibility {
   semi: boolean;
   finish: boolean;
   cutout: boolean;
+  hole: boolean;
+  carve: boolean;
   rapids: boolean;
   spindle: boolean;
   clamps: boolean;
@@ -60,6 +82,8 @@ export const DEFAULT_GCODE_PASS_VISIBILITY: GcodePassVisibility = {
   semi: true,
   finish: true,
   cutout: true,
+  hole: true,
+  carve: true,
   rapids: true,
   spindle: true,
   clamps: true,
@@ -399,6 +423,8 @@ export function buildGcodeToolpathProgram(
           : opts.finishStrategy === "cross"
           ? baseScallopUm * 0.92
           : baseScallopUm;
+    } else if (pass === "hole" || pass === "carve") {
+      scallop = baseScallopUm * 0.72;
     } else {
       scallop = baseScallopUm * 1.4;
     }
@@ -406,6 +432,8 @@ export function buildGcodeToolpathProgram(
     let grade: GcodeQualityGrade = "optimal";
     if (kind === "plunge") {
       grade = feed > cncInput.feedMmMin * 0.55 ? "risk" : "heavy";
+    } else if (pass === "carve" || pass === "hole") {
+      grade = "fine";
     } else if (chipload < minChip * 0.72) {
       grade = "risk"; // burn/rub risk
     } else if (chipload > maxChip * 1.2) {
@@ -849,6 +877,187 @@ export function buildGcodeToolpathProgram(
       endLayer("cutout", "Cutout + Tabs", cMark, yBase);
     }
     endPass("cutout", "4 · Cutout", mark);
+  }
+
+  // --- PASS 5: MASTER HANGING HOLE POCKETING + CHAMFER/FILLET EDGE BREAK ---
+  if (opts.includeHangingHole !== false) {
+    const holeSpec = computeHangingHoleSpec(params, topGeometry, midX);
+    if (holeSpec.config.enabled) {
+      const hMark = beginPass();
+      const hlMark = beginLayer();
+      const holePts = generateHangingHoleCncPath(
+        holeSpec,
+        cncInput.toolDiameterMm,
+        stockTopY,
+        stockBottomY,
+        safeYWorld,
+        isSeqB
+      );
+      const holeFeed = Math.max(180, Math.round(cncInput.feedMmMin * 0.56));
+      for (const p of holePts) {
+        pushMove(
+          "hole",
+          p.kind,
+          p.wx,
+          p.wy,
+          p.wz,
+          p.kind === "rapid" ? RAPID_SPEED_MM_MIN : p.kind === "plunge" ? plungeFeed : holeFeed,
+          p.comment
+        );
+      }
+      endLayer(
+        "hole",
+        `Hole · ${holeSpec.config.pocketStyle.replace("_", " ")}`,
+        hlMark,
+        isSeqB ? holeSpec.yBottom : holeSpec.yTop
+      );
+      endPass("hole", `5 · Hole (${holeSpec.config.edgeProfile})`, hMark);
+    }
+  }
+
+  // --- PASS 6: SURFACE PATTERN CARVING & BEST-PLANE TEXT/VECTOR ENGRAVING ---
+  {
+    const carveDepth = Math.max(
+      0.2,
+      Math.min(
+        4.0,
+        opts.engraveDepthMm ?? params.handleCustomization?.carveDepthMm ?? params.surfacePattern?.carveDepthMm ?? 0.9
+      )
+    );
+    const carveFeed = Math.max(150, Math.min(2600, opts.engraveFeedMmMin ?? 680));
+    const shouldCarvePattern = Boolean(
+      opts.includePatternCarve !== false && params.surfacePattern?.enabled
+    );
+    const hCustom = params.handleCustomization;
+    const shouldEngraveText = Boolean(
+      opts.includeTextEngrave !== false &&
+        hCustom?.enabled &&
+        ((hCustom.contentType !== "vector" && (hCustom.text || "").trim().length > 0) ||
+          (hCustom.vectorPreset && hCustom.vectorPreset !== "none"))
+    );
+
+    if (shouldCarvePattern || shouldEngraveText) {
+      const cPassMark = beginPass();
+
+      // 6a. Parametric Surface Patterns mapped onto spoon surface height
+      if (shouldCarvePattern && params.surfacePattern) {
+        const pLayerMark = beginLayer();
+        const patRes = generateSurfacePatterns(params, topGeometry, params.surfacePattern);
+        const list = isSeqB ? patRes.backPolylines3D : patRes.polylines3D;
+        let patPathsEmitted = 0;
+        for (const poly of list) {
+          if (poly.points.length < 2) continue;
+          if (patPathsEmitted >= 90) break; // Keep NC programs crisp & responsive
+          const p0 = poly.points[0];
+          const s0 = evaluateSpoonSurfaceHeight(p0.x, p0.y, params, topGeometry, surfSide);
+          const wx0 = p0.x - midX;
+          const wz0 = -p0.y;
+          const wy0 = s0.y - signY * carveDepth;
+          pushMove(
+            "carve",
+            "rapid",
+            wx0,
+            s0.y + signY * safeClearanceMm * 0.65,
+            wz0,
+            RAPID_SPEED_MM_MIN,
+            patPathsEmitted === 0 ? `Pattern ${params.surfacePattern.mode}` : undefined
+          );
+          pushMove("carve", "plunge", wx0, wy0, wz0, Math.max(120, Math.round(plungeFeed * 0.85)));
+          const stride = poly.points.length > 48 ? 2 : 1;
+          for (let i = stride; i < poly.points.length; i += stride) {
+            const pt = poly.points[i];
+            const sp = evaluateSpoonSurfaceHeight(pt.x, pt.y, params, topGeometry, surfSide);
+            pushMove("carve", "cut", pt.x - midX, sp.y - signY * carveDepth, -pt.y, carveFeed);
+          }
+          if (poly.closed) {
+            pushMove("carve", "cut", wx0, wy0, wz0, carveFeed);
+          }
+          const lastPt = poly.points[poly.points.length - 1];
+          const sLast = evaluateSpoonSurfaceHeight(lastPt.x, lastPt.y, params, topGeometry, surfSide);
+          pushMove("carve", "rapid", lastPt.x - midX, sLast.y + signY * safeClearanceMm * 0.65, -lastPt.y, RAPID_SPEED_MM_MIN);
+          patPathsEmitted++;
+        }
+        endLayer("carve", `Pattern (${patPathsEmitted} paths)`, pLayerMark, isSeqB ? minSurfY : maxSurfY);
+      }
+
+      // 6b. Best-Plane Font & Vector Emblem V-Bit Engraving
+      if (shouldEngraveText && hCustom) {
+        const eLayerMark = beginLayer();
+        const targetSide = hCustom.surfaceSide || "upper";
+        const targetRegion = hCustom.targetRegion || "handle";
+        const plane = findBestCarvingPlane(params, topGeometry, targetRegion, targetSide);
+        const rotRad = ((hCustom.rotationDeg || 0) * Math.PI) / 180;
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+
+        const allStrokes: Array<Array<[number, number]>> = [];
+        const hasVector =
+          (hCustom.contentType === "vector" || hCustom.contentType === "both") &&
+          hCustom.vectorPreset &&
+          hCustom.vectorPreset !== "none";
+
+        if (hCustom.contentType !== "vector" && (hCustom.text || "").trim().length > 0) {
+          const textData = buildCncTextStrokes(
+            hCustom.text,
+            hCustom.fontSizeMm || 5.0,
+            hCustom.letterSpacingMm ?? 0.8,
+            hCustom.isUppercase !== false
+          );
+          const xShift = hasVector ? (hCustom.fontSizeMm || 5.0) * 0.85 : 0;
+          for (const poly of textData.strokes) {
+            allStrokes.push(poly.map(([sx, sy]) => [sx + xShift, sy]));
+          }
+        }
+        if (hasVector && hCustom.vectorPreset) {
+          const vecSize = Math.max(5.5, (hCustom.fontSizeMm || 5.0) * 1.45);
+          const vecStrokes = buildCncVectorPresetStrokes(hCustom.vectorPreset, vecSize);
+          const xShift = hCustom.contentType === "both" ? -Math.max(7, vecSize * 0.9) : 0;
+          for (const poly of vecStrokes) {
+            allStrokes.push(poly.map(([vx, vy]) => [vx + xShift, vy]));
+          }
+        }
+
+        const offX = hCustom.offsetX || 0;
+        const offZ = hCustom.offsetY || 0;
+        for (let si = 0; si < allStrokes.length; si++) {
+          const poly = allStrokes[si];
+          if (poly.length < 2) continue;
+          const mapPt = (lx: number, ly: number) => {
+            const rx = lx * cosR - ly * sinR;
+            const rz = lx * sinR + ly * cosR;
+            const xSpoon = plane.xCenter + offX + rx;
+            const lat = offZ + rz;
+            const surf = evaluateSpoonSurfaceHeight(xSpoon, lat, params, topGeometry, surfSide);
+            return {
+              wx: xSpoon - midX,
+              wyCut: surf.y - signY * Math.max(0.25, hCustom.carveDepthMm || carveDepth),
+              wySafe: surf.y + signY * safeClearanceMm * 0.55,
+              wz: -lat,
+            };
+          };
+          const start = mapPt(poly[0][0], poly[0][1]);
+          pushMove(
+            "carve",
+            "rapid",
+            start.wx,
+            start.wySafe,
+            start.wz,
+            RAPID_SPEED_MM_MIN,
+            si === 0 ? `Engrave "${(hCustom.text || hCustom.vectorPreset || "").slice(0, 18)}"` : undefined
+          );
+          pushMove("carve", "plunge", start.wx, start.wyCut, start.wz, Math.max(120, Math.round(plungeFeed * 0.75)));
+          for (let pi = 1; pi < poly.length; pi++) {
+            const p = mapPt(poly[pi][0], poly[pi][1]);
+            pushMove("carve", "cut", p.wx, p.wyCut, p.wz, carveFeed);
+          }
+          const endP = mapPt(poly[poly.length - 1][0], poly[poly.length - 1][1]);
+          pushMove("carve", "rapid", endP.wx, endP.wySafe, endP.wz, RAPID_SPEED_MM_MIN);
+        }
+        endLayer("carve", `Engrave (${allStrokes.length} strokes)`, eLayerMark, plane.ySurface);
+      }
+
+      endPass("carve", "6 · Carve / Fonts", cPassMark);
+    }
   }
 
   const cutDistMm = moves.reduce(

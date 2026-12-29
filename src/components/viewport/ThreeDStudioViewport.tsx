@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState, useCallback, useMemo } from "react"
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
 import {
   CockpitFocusPreset,
   DesignState,
@@ -46,15 +47,29 @@ import {
 } from "../../geometry/studioMaterials";
 import {
   createVirtualWoodcraftStage,
+  LampLiveTelemetry,
   resolveStageTheme,
   StageBackdropMode,
+  updateStudioLampRig,
   updateVirtualWoodcraftStage,
   VirtualWoodcraftStageHandles,
 } from "../../geometry/virtualWoodcraftStage";
 import { FloatingSpecSheetHUD } from "../common/FloatingSpecSheetHUD";
 import { EngravingInserterHUD } from "../common/EngravingInserterHUD";
+import { HangingHoleHUD } from "../common/HangingHoleHUD";
+import { LampLightingHUD } from "../common/LampLightingHUD";
+import { MoodPresetsStrip, StudioMoodPreset } from "../common/MoodPresetsStrip";
 import { BatchArrayAuditModal } from "../modals/BatchArrayAuditModal";
 import { buildEngraving3DGroup } from "../../geometry/engravingPlaneEngine";
+import { buildHangingHole3DGroup } from "../../geometry/hangingHoleEngine";
+import { LAMP_POSE_PRESETS, resolveLampConfig } from "../../geometry/tablePresets";
+import { computeWoodFeedSafety } from "../../analysis/woodFeedSafety";
+import {
+  createSmartTableDisplay,
+  SmartTableDisplayData,
+  SmartTableDisplayHandles,
+  updateSmartTableDisplay,
+} from "../../geometry/smartTableDisplay3D";
 import {
   computeWoodcraftContextInsights,
   DEFAULT_WORKSHOP_ENV,
@@ -63,7 +78,7 @@ import {
 } from "../../analysis/woodcraftContextEngine";
 import { SmartWoodcraftContextHUD } from "../common/SmartWoodcraftContextHUD";
 import { WOOD_FINISH_PALETTE } from "../../shaders/simpleStudioShader";
-import { useDesignStore } from "../../state/useDesignStore";
+import { useDesignStore, HistoryCategory } from "../../state/useDesignStore";
 import {
   downloadCncDoubleSequenceDxf,
   downloadCncDoubleSequenceSvg,
@@ -155,6 +170,24 @@ import {
 import { GcodePreviewOverlayHUD } from "../common/GcodePreviewOverlayHUD";
 import { BatchGcodeExportModal } from "../common/BatchGcodeExportModal";
 import { Mach3DroCard } from "../common/Mach3DroCard";
+import { ViewportQualityPopover } from "../common/ViewportQualityPopover";
+import {
+  focalLengthMmToFovDeg,
+  formatShortViewTransform,
+  loadViewportQualityPrefs,
+  resolveEffectivePixelRatio,
+  resolveThreeToneMapping,
+  resolveToneMappingExposure,
+  saveViewportQualityPrefs,
+  VIEWPORT_QUALITY_PRESETS,
+  ViewportQualityConfig,
+  ViewportQualityPresetId,
+} from "../../viewport/viewportQuality";
+import {
+  BlenderGridHandles,
+  createBlenderPerspectiveGrid,
+  updateBlenderPerspectiveGrid,
+} from "../../viewport/blenderGridOverlay";
 import {
   applyCuttingStockStyle,
   createCuttingSim3DGroup,
@@ -186,6 +219,7 @@ import {
   getToolActionMeta,
   normalizeSingleStockTableSetup,
   setTableItemLocalPosition,
+  ToolActionMeta,
 } from "../../geometry/tableCustomItems3D";
 import { SpoonCockpitTelemetryHUD } from "../common/SpoonCockpitTelemetryHUD";
 import { PermanentCrossSectionHUD } from "../common/PermanentCrossSectionHUD";
@@ -306,6 +340,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const cuttingSimHandlesRef = useRef<CuttingSimHandles | null>(null);
   const cuttingChipRafRef = useRef<number | null>(null);
   const virtualStageRef = useRef<VirtualWoodcraftStageHandles | null>(null);
+  const smartTableRef = useRef<SmartTableDisplayHandles | null>(null);
+  const blenderGridRef = useRef<BlenderGridHandles | null>(null);
   const tableBayGroupRef = useRef<THREE.Group | null>(null);
   const sectionRingGroupRef = useRef<THREE.Group | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
@@ -313,6 +349,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
   const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const studioLampSpotRef = useRef<THREE.SpotLight | null>(null);
+  const relicBounceLightRef = useRef<THREE.PointLight | null>(null);
+  const tableWarmBounceRef = useRef<THREE.PointLight | null>(null);
+  const overheadSoftboxRef = useRef<THREE.RectAreaLight | null>(null);
+  const sideStripRef = useRef<THREE.RectAreaLight | null>(null);
   const woodTexCacheRef = useRef<Map<string, ProceduralWoodTextures>>(new Map());
   const heroFrameRef = useRef<{
     center: THREE.Vector3;
@@ -332,20 +372,22 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [sceneReadyTick, setSceneReadyTick] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("frosted_quartz");
+  const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("pbr");
   const [surfaceOpacity, setSurfaceOpacity] = useState<number>(0.76);
   const [ghostDepth, setGhostDepth] = useState<number>(0.72);
   const [inkWeight, setInkWeight] = useState<number>(0.85);
   const [hatchIntensity, setHatchIntensity] = useState<number>(0.38);
-  const [backdropMode, setBackdropMode] = useState<StageBackdropMode>("auto");
+  const [backdropMode, setBackdropMode] = useState<StageBackdropMode>("void");
+  const [workspaceMode, setWorkspaceMode] = useState<"sculpt" | "shop" | "batch" | "inspect">("inspect");
+  const [activeMoodId, setActiveMoodId] = useState<string | null>("dark_shop");
   const [sculptTool, setSculptTool] = useState<SculptToolMode>("orbit");
   const [showPatterns, setShowPatterns] = useState(true);
   const [showPlanes, setShowPlanes] = useState(false);
   const [showPoints, setShowPoints] = useState(false);
   const [showCutter, setShowCutter] = useState(false);
-  const [showSpecPlate, setShowSpecPlate] = useState(true);
+  const [showSpecPlate, setShowSpecPlate] = useState(false);
   const [dockOpen, setDockOpen] = useState(false);
-  const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes" | "remesh">("render");
+  const [dockTab, setDockTab] = useState<"moods" | "patterns" | "stress" | "render" | "planes" | "remesh">("moods");
   const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
   const [stressConfig, setStressConfig] = useState<StressSimulationConfig>(DEFAULT_STRESS_CONFIG);
 
@@ -446,6 +488,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [showWhatsNewModal, setShowWhatsNewModal] = useState(false);
   const [showLocalAdvisor, setShowLocalAdvisor] = useState(false);
   const [showContextHud, setShowContextHud] = useState(false);
+  const [showHoleHud, setShowHoleHud] = useState(false);
+  const [showLampHud, setShowLampHud] = useState(false);
+  const [lampTelemetry, setLampTelemetry] = useState<LampLiveTelemetry | null>(null);
   const [showBenchProps, setShowBenchProps] = useState(true);
   const [workshopEnv, setWorkshopEnv] = useState<WorkshopEnvironmentConfig>(DEFAULT_WORKSHOP_ENV);
   const [cncInput, setCncInput] = useState<CncCalculatorInput>(() => {
@@ -479,24 +524,70 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [showTableBay, setShowTableBay] = useState(false);
   const [showSafetyPanel, setShowSafetyPanel] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showViewportQuality, setShowViewportQuality] = useState(false);
+  const [viewportQuality, setViewportQuality] = useState<ViewportQualityConfig>(
+    loadViewportQualityPrefs
+  );
+  const viewportQualityRef = useRef<ViewportQualityConfig>(viewportQuality);
+  viewportQualityRef.current = viewportQuality;
+  const isOrbitingRef = useRef(false);
+  const orbitSettleTimerRef = useRef<number | null>(null);
+  const [bufferInfo, setBufferInfo] = useState<{ w: number; h: number; dpr: number }>({
+    w: 1280,
+    h: 720,
+    dpr: 1,
+  });
   const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [showBatchExportModal, setShowBatchExportModal] = useState(false);
   const [safetyGatePending, setSafetyGatePending] = useState<{
     actionLabel: string;
     proceed: () => void;
   } | null>(null);
+  const [showToolboxStrip, setShowToolboxStrip] = useState(true);
   const [hoveredTableItem, setHoveredTableItem] = useState<{
     key: string;
+    category?: string;
     label: string;
     hint: string;
+    actionLabel?: string;
     x: number;
     y: number;
   } | null>(null);
   const hoveredEntityKeyRef = useRef<string | null>(null);
+  const smartHoverSummaryRef = useRef<{
+    spoonLabel: string;
+    spoonHint: string;
+    edgeHint: string;
+    holeLabel: string;
+    holeHint: string;
+    patternLabel: string;
+    patternHint: string;
+    engravingLabel: string;
+    engravingHint: string;
+    toolDataLine: string;
+    halfL: number;
+    halfW: number;
+    clampHitCount: number;
+  }>({
+    spoonLabel: "Spoon Body",
+    spoonHint: "Click to sculpt & finish",
+    edgeHint: "Click to inspect edges & mesh",
+    holeLabel: "Hanging Hole",
+    holeHint: "Click to edit hole, fillet & pocket",
+    patternLabel: "Surface Pattern",
+    patternHint: "Click to customize relief pattern",
+    engravingLabel: "Engraved Text",
+    engravingHint: "Click to edit handle text",
+    toolDataLine: "",
+    halfL: 110,
+    halfW: 24,
+    clampHitCount: 0,
+  });
+  const openSmartTagMenuRef = useRef<(tagType: string, stockId?: string, toolKind?: TableToolKind) => void>(() => {});
   const tableClickCandidateRef = useRef<{
     x: number;
     y: number;
-    entityType: "stock" | "tool";
+    entityType: "stock" | "tool" | "clamp" | "spoon" | "hole" | "pattern" | "engraving" | "edge" | "smart_plaque";
     stockId?: string;
     toolId?: string;
     toolKind?: TableToolKind;
@@ -506,13 +597,44 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     startWorldZ: number;
     isActiveStock: boolean;
     isLocked: boolean;
+    isPegboardSlot: boolean;
     dragging: boolean;
     lastX: number;
     lastZ: number;
+    origAzimuthDeg?: number;
+    origLowerPitchDeg?: number;
+    origBaseRadiusMm?: number;
+    lastLampCfg?: TableSetupConfig["lampConfig"];
   } | null>(null);
+  const activeToolActionRef = useRef<ToolActionMeta["action"] | null>(null);
+  const toolUiStateRef = useRef<{
+    showCncPanel: boolean;
+    showLocalAdvisor: boolean;
+    showGcodePreview: boolean;
+    showMach3Dro: boolean;
+    showTelemetryHud: boolean;
+    showCrossSectionHud: boolean;
+    sculptTool: SculptToolMode;
+    showPoints: boolean;
+    dockOpen: boolean;
+    dockTab: "moods" | "patterns" | "stress" | "render" | "planes" | "remesh";
+  }>({
+    showCncPanel: false,
+    showLocalAdvisor: false,
+    showGcodePreview: false,
+    showMach3Dro: false,
+    showTelemetryHud: false,
+    showCrossSectionHud: false,
+    sculptTool: "orbit",
+    showPoints: false,
+    dockOpen: false,
+    dockTab: "moods",
+  });
   const handleSelectActiveStockRef = useRef<(stockId: string) => void>(() => {});
   const triggerVirtualToolRef = useRef<(kind: TableToolKind) => void>(() => {});
   const tableSetupRef = useRef<TableSetupConfig | null>(null);
+  const resolvedStageThemeRef = useRef<"atelier" | "drafting" | "night_shop">("night_shop");
+  const commitLampConfigRef = useRef<(nextCfg: NonNullable<TableSetupConfig["lampConfig"]>) => void>(() => {});
   const commitTableItemMoveRef = useRef<
     (entityType: "stock" | "tool", id: string, nextX: number, nextZ: number) => void
   >(() => {});
@@ -535,7 +657,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     [tableSetup.safetyChecklist]
   );
   const updateTableSetup = useCallback(
-    (next: TableSetupConfig) => {
+    (
+      next: TableSetupConfig,
+      historyMeta?: {
+        action?: string;
+        description?: string;
+        category?: HistoryCategory;
+        coalesceKey?: string;
+      }
+    ) => {
       const prevActive = activeStock;
       const nextActive = next.stocks.find((s) => s.isActive) ?? next.stocks[0] ?? null;
       const activeChanged =
@@ -559,17 +689,20 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           prevActive.machining.stepoverPct !== m?.stepoverPct ||
           prevActive.machining.stickoutMm !== m?.stickoutMm);
 
-      updateParametersBatch({
-        tableSetup: next,
-        ...(activeChanged && nextActive
-          ? {
-              surfacePattern: {
-                ...(design.parameters.surfacePattern || getDefaultSurfacePattern()),
-                cncBlockThicknessMm: nextActive.thicknessMm,
-              },
-            }
-          : {}),
-      });
+      updateParametersBatch(
+        {
+          tableSetup: next,
+          ...(activeChanged && nextActive
+            ? {
+                surfacePattern: {
+                  ...(design.parameters.surfacePattern || getDefaultSurfacePattern()),
+                  cncBlockThicknessMm: nextActive.thicknessMm,
+                },
+              }
+            : {}),
+        },
+        historyMeta
+      );
       if ((activeChanged || machiningChanged) && nextActive) {
         setCncInput((prev) => ({
           ...prev,
@@ -604,26 +737,58 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   );
   handleSelectActiveStockRef.current = handleSelectActiveStock;
   tableSetupRef.current = tableSetup;
+  commitLampConfigRef.current = (nextLamp) => {
+    const cur = tableSetupRef.current;
+    if (!cur) return;
+    updateTableSetup(
+      { ...cur, lampConfig: nextLamp },
+      {
+        action: "Articulate 3D Lamp",
+        description: `Az ${Math.round(nextLamp.baseAzimuthDeg)}° · Pitch ${Math.round(nextLamp.lowerArmPitchDeg)}° · ${Math.round(nextLamp.baseRadiusMm)}mm`,
+        category: "snapshot",
+      }
+    );
+  };
   commitTableItemMoveRef.current = (entityType, id, nextX, nextZ) => {
     const cur = tableSetupRef.current;
     if (!cur) return;
+    const fmtX = `${nextX >= 0 ? "+" : ""}${nextX}`;
+    const fmtZ = `${nextZ >= 0 ? "+" : ""}${nextZ}`;
     if (entityType === "stock") {
       if (cur.lockStocksAndClamps) return;
       const target = cur.stocks.find((s) => s.id === id);
       if (!target || target.locked) return;
-      updateTableSetup({
-        ...cur,
-        stocks: cur.stocks.map((s) =>
-          s.id === id && !s.locked ? { ...s, offsetX: nextX, offsetZ: nextZ } : s
-        ),
-      });
+      if (target.offsetX === nextX && target.offsetZ === nextZ) return;
+      const originCode = target.originCode ?? "G54";
+      updateTableSetup(
+        {
+          ...cur,
+          stocks: cur.stocks.map((s) =>
+            s.id === id && !s.locked ? { ...s, offsetX: nextX, offsetZ: nextZ } : s
+          ),
+        },
+        {
+          action: `Move Stock & Clamps (${originCode})`,
+          description: `X ${fmtX} · Z ${fmtZ} mm`,
+          category: "snapshot",
+        }
+      );
     } else {
-      updateTableSetup({
-        ...cur,
-        tools: cur.tools.map((t) =>
-          t.id === id ? { ...t, offsetX: nextX, offsetZ: nextZ } : t
-        ),
-      });
+      const targetTool = cur.tools.find((t) => t.id === id);
+      if (!targetTool || (targetTool.offsetX === nextX && targetTool.offsetZ === nextZ)) return;
+      updateTableSetup(
+        {
+          ...cur,
+          tools: cur.tools.map((t) =>
+            t.id === id ? { ...t, offsetX: nextX, offsetZ: nextZ } : t
+          ),
+        },
+        {
+          action: `Move ${targetTool.name}`,
+          description: `X ${fmtX} · Z ${fmtZ} mm`,
+          category: "snapshot",
+        }
+      );
     }
   };
 
@@ -637,39 +802,109 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     setShowSafetyPanel(false);
     setShowToolsMenu(false);
     setShowQuickGuide(false);
+    setShowHoleHud(false);
+    setShowLampHud(false);
     updateStress({ showAnalyticsPanel: false });
   }, [updateStress]);
 
   const triggerVirtualToolAction = useCallback(
     (kind: TableToolKind) => {
       const meta = getToolActionMeta(kind);
-      setShowToolsMenu(false);
+      const ui = toolUiStateRef.current;
+
+      // Determine whether this tool's menu is currently selected so a second click deselects it
+      let isCurrentlyActive = activeToolActionRef.current === meta.action;
+      if (!isCurrentlyActive) {
+        switch (meta.action) {
+          case "measure":
+            isCurrentlyActive = ui.showTelemetryHud && ui.showCrossSectionHud;
+            break;
+          case "section":
+            isCurrentlyActive = ui.showCrossSectionHud && !ui.showTelemetryHud;
+            break;
+          case "cnc":
+            isCurrentlyActive = ui.showCncPanel;
+            break;
+          case "mach3":
+            isCurrentlyActive = ui.showGcodePreview && ui.showMach3Dro;
+            break;
+          case "sculpt":
+            isCurrentlyActive = ui.sculptTool !== "orbit" && ui.showPoints;
+            break;
+          case "finish":
+            isCurrentlyActive = ui.dockOpen && ui.dockTab === "render";
+            break;
+          case "advisor":
+            isCurrentlyActive = ui.showLocalAdvisor;
+            break;
+        }
+      }
+
+      // Close/deselect all other tool menus cleanly in one click (without kicking user out of Pull/Pinch mode!)
+      closeOtherTopPanels();
+      setShowAnnotations(false);
+      setShowSpecPlate(false);
+      setEngravingHudOpen(false);
+      if (ui.showGcodePreview && ui.showMach3Dro) {
+        setGcodePlaying(false);
+        setShowGcodePreview(false);
+        setShowMach3Dro(false);
+      }
+      if (ui.dockOpen && ui.dockTab === "render" && meta.action !== "finish") {
+        setDockOpen(false);
+      }
+      const nextBaseSetup: TableSetupConfig = {
+        ...tableSetup,
+        showTelemetryHud: false,
+        showCrossSectionHud: false,
+      };
+
+      // Clicking the already-active tool cleanly deselects it and leaves all tool menus closed
+      if (isCurrentlyActive) {
+        activeToolActionRef.current = null;
+        if (meta.action === "sculpt") {
+          setShowPoints(false);
+          setSculptTool("orbit");
+        }
+        if (meta.action === "finish") {
+          setDockOpen(false);
+        }
+        if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+          updateTableSetup(nextBaseSetup);
+        }
+        return;
+      }
+
+      // Select and open ONLY the clicked tool's menu
+      activeToolActionRef.current = meta.action;
       switch (meta.action) {
         case "measure": {
-          // Vernier deploys full measuring suite cleanly together
-          const nextShow = !(tableSetup.showTelemetryHud && tableSetup.showCrossSectionHud);
           updateTableSetup({
-            ...tableSetup,
-            showTelemetryHud: nextShow,
-            showCrossSectionHud: nextShow,
+            ...nextBaseSetup,
+            showTelemetryHud: true,
+            showCrossSectionHud: true,
           });
-          setShowAnnotations(nextShow);
+          setShowAnnotations(true);
           break;
         }
         case "section": {
           updateTableSetup({
-            ...tableSetup,
-            showCrossSectionHud: !tableSetup.showCrossSectionHud,
+            ...nextBaseSetup,
+            showCrossSectionHud: true,
           });
           break;
         }
         case "cnc": {
-          closeOtherTopPanels();
+          if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+            updateTableSetup(nextBaseSetup);
+          }
           setShowCncPanel(true);
           break;
         }
         case "mach3": {
-          closeOtherTopPanels();
+          if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+            updateTableSetup(nextBaseSetup);
+          }
           setGcodePostProcessor("mach3");
           setGcodeLayerTraceEnabled(true);
           setGcodeShowSlicePlane(true);
@@ -686,25 +921,33 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           break;
         }
         case "sculpt": {
-          setShowPoints((prev) => !prev);
-          setSculptTool((prev) => (prev === "orbit" ? "pull" : "orbit"));
+          if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+            updateTableSetup(nextBaseSetup);
+          }
+          setShowPoints(true);
+          setSculptTool((prev) => (prev === "orbit" ? "pull" : prev));
           setDockTab("planes");
           setDockOpen(true);
           break;
         }
         case "finish": {
+          if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+            updateTableSetup(nextBaseSetup);
+          }
           setDockTab("render");
           setDockOpen(true);
           break;
         }
         case "advisor": {
-          closeOtherTopPanels();
+          if (tableSetup.showTelemetryHud || tableSetup.showCrossSectionHud) {
+            updateTableSetup(nextBaseSetup);
+          }
           setShowLocalAdvisor(true);
           break;
         }
       }
     },
-    [closeOtherTopPanels, tableSetup, updateTableSetup]
+    [closeOtherTopPanels, setEngravingHudOpen, tableSetup, updateTableSetup]
   );
   triggerVirtualToolRef.current = triggerVirtualToolAction;
 
@@ -772,6 +1015,48 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [cuttingStockStyle, setCuttingStockStyle] = useState<CuttingStockStyle>("xray");
   const [cuttingShowChips, setCuttingShowChips] = useState<boolean>(true);
   const [cuttingStats, setCuttingStats] = useState<CuttingSimStats | null>(null);
+
+  // Sync live tool UI state ref for single-click radio toggling in Orbit, Pull & Pinch modes
+  toolUiStateRef.current = {
+    showCncPanel,
+    showLocalAdvisor,
+    showGcodePreview,
+    showMach3Dro,
+    showTelemetryHud: tableSetup.showTelemetryHud,
+    showCrossSectionHud: tableSetup.showCrossSectionHud,
+    sculptTool,
+    showPoints,
+    dockOpen,
+    dockTab,
+  };
+
+  const activeToolActions = useMemo<Set<ToolActionMeta["action"]>>(() => {
+    const s = new Set<ToolActionMeta["action"]>();
+    if (showCncPanel) s.add("cnc");
+    if (showLocalAdvisor) s.add("advisor");
+    if (showGcodePreview && showMach3Dro) s.add("mach3");
+    if (tableSetup.showTelemetryHud && tableSetup.showCrossSectionHud) {
+      s.add("measure");
+    } else if (tableSetup.showCrossSectionHud) {
+      s.add("section");
+    }
+    if (sculptTool !== "orbit" && showPoints) s.add("sculpt");
+    if (dockOpen && dockTab === "render") s.add("finish");
+    return s;
+  }, [
+    showCncPanel,
+    showLocalAdvisor,
+    showGcodePreview,
+    showMach3Dro,
+    tableSetup.showTelemetryHud,
+    tableSetup.showCrossSectionHud,
+    sculptTool,
+    showPoints,
+    dockOpen,
+    dockTab,
+  ]);
+  const activeToolActionsRef = useRef<Set<ToolActionMeta["action"]>>(activeToolActions);
+  activeToolActionsRef.current = activeToolActions;
   const [spoonMidX, setSpoonMidX] = useState<number>((design.parameters.overallLength || 220) * 0.5);
   const gcodeIndexRef = useRef(0);
   gcodeIndexRef.current = gcodeIndex;
@@ -935,6 +1220,38 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     [design.parameters, activeStock, cncResult, gcodeCollisionReport, safetyChecklist]
   );
 
+  const woodFeedSafety = useMemo(
+    () =>
+      computeWoodFeedSafety(
+        cncInput,
+        gcodeCollisionReport?.clampHits ?? 0,
+        gcodeCollisionReport?.errorCount ?? 0
+      ),
+    [cncInput, gcodeCollisionReport?.clampHits, gcodeCollisionReport?.errorCount]
+  );
+
+  const handleAutoTuneFeeds = useCallback(
+    (recommendedRpm: number, recommendedFeedMmMin: number) => {
+      updateCnc({ rpm: recommendedRpm, feedMmMin: recommendedFeedMmMin });
+      if (activeStock) {
+        const nextStocks = tableSetup.stocks.map((s) =>
+          s.id === activeStock.id && s.machining
+            ? {
+                ...s,
+                machining: {
+                  ...s.machining,
+                  rpm: recommendedRpm,
+                  feedMmMin: recommendedFeedMmMin,
+                },
+              }
+            : s
+        );
+        updateTableSetup({ ...tableSetup, stocks: nextStocks });
+      }
+    },
+    [activeStock, tableSetup, updateCnc, updateTableSetup]
+  );
+
   const handleExportBatchGcode = useCallback(() => {
     setShowBatchExportModal(true);
   }, []);
@@ -1004,6 +1321,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     (backdropMode === "auto" &&
       (reviewMode === "frosted_quartz" || reviewMode === "terracotta_ghost"));
   const resolvedStageTheme = resolveStageTheme(backdropMode, isLightStage, isWarmMineral);
+  resolvedStageThemeRef.current = resolvedStageTheme;
   const isAcrylicTransparent = surfaceOpacity < 0.99;
   const stageBgHex = getStageBgHex(reviewMode, isLightStage);
 
@@ -1239,7 +1557,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     scene.fog = new THREE.FogExp2("#F3F6FA", 0.00085);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(36, Math.max(0.2, w / Math.max(1, h)), 0.5, 3500);
+    const camera = new THREE.PerspectiveCamera(
+      focalLengthMmToFovDeg(viewportQualityRef.current.focalLengthMm),
+      Math.max(0.2, w / Math.max(1, h)),
+      0.5,
+      3500
+    );
     camera.position.set(135, 115, 195);
     cameraRef.current = camera;
 
@@ -1264,14 +1587,24 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     const isSoft = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr);
     isSoftwareGlRef.current = isSoft;
 
-    renderer.setPixelRatio(isSoft ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const initVq = viewportQualityRef.current;
+    const initDpr = resolveEffectivePixelRatio(initVq, isSoft, false);
+    renderer.setPixelRatio(initDpr);
     renderer.setSize(w, h);
-    renderer.shadowMap.enabled = !isSoft;
+    renderer.shadowMap.enabled = !isSoft && initVq.shadowMapRes > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMapping = resolveThreeToneMapping(initVq.viewTransform);
+    renderer.toneMappingExposure = resolveToneMappingExposure(
+      initVq.viewTransform,
+      initVq.exposureEv
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     rendererRef.current = renderer;
+    setBufferInfo({
+      w: renderer.domElement.width,
+      h: renderer.domElement.height,
+      dpr: initDpr,
+    });
 
     mount.replaceChildren();
     mount.appendChild(renderer.domElement);
@@ -1311,13 +1644,52 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     scene.add(virtualStage.dustPoints);
     virtualStageRef.current = virtualStage;
 
-    // Focused architectural studio desk lamp SpotLight aligned inside the physical shade
-    const lampSpot = new THREE.SpotLight(0xffe8c6, 42000, 720, Math.PI * 0.27, 0.82, 2);
+    // Embedded 3D Smart Table live data display plaque inlaid on the front apron
+    const initialSmartDisplay = createSmartTableDisplay(
+      {
+        spoonName: "Spoon Design",
+        lengthMm: 220,
+        widthMm: 46,
+        thicknessMm: 18,
+        bowlDepthMm: 9.5,
+        volumeCm3: 28,
+        weightG: 18,
+        woodName: "Black Walnut",
+        jankaLbf: 1010,
+        grainAngleDeg: 0,
+        emcPct: 8.5,
+        holeEnabled: false,
+        holeSummary: "NONE",
+        holeDetail: "",
+        patternSummary: "NONE",
+        engravingText: "",
+        toolLabel: "END MILL",
+        toolSpec: "Ø3.18mm 2F",
+        rpmFeed: "16000 RPM · 1200 mm/min",
+        chipLoadMm: 0.038,
+        chipLoadBadge: "OPTIMAL",
+        clampLabel: "Corner L",
+        clampHitCount: 0,
+      },
+      "night_shop",
+      maxAniso
+    );
+    virtualStage.benchGroup.add(initialSmartDisplay.mesh);
+    smartTableRef.current = initialSmartDisplay;
+
+    // Blender-inspired anti-aliased infinite perspective grid overlay with axis color-coding
+    const blenderGrid = createBlenderPerspectiveGrid();
+    scene.add(blenderGrid.group);
+    blenderGridRef.current = blenderGrid;
+
+    // Focused astrolabe workshop lamp SpotLight aligned inside the optical shade (balanced intensity, never clips table)
+    const lampSpot = new THREE.SpotLight(0xffdfb0, 18500, 740, Math.PI * 0.24, 0.78, 2);
     lampSpot.position.copy(virtualStage.lampHeadWorldPos);
     lampSpot.target.position.set(0, -2, 0);
-    if (!isSoft) {
+    if (!isSoft && initVq.shadowMapRes > 0) {
       lampSpot.castShadow = true;
-      lampSpot.shadow.mapSize.set(1024, 1024);
+      lampSpot.shadow.mapSize.set(initVq.shadowMapRes, initVq.shadowMapRes);
+      lampSpot.shadow.radius = initVq.shadowRadius;
       lampSpot.shadow.camera.near = 25;
       lampSpot.shadow.camera.far = 420;
       lampSpot.shadow.bias = -0.0005;
@@ -1326,6 +1698,37 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     scene.add(lampSpot);
     scene.add(lampSpot.target);
     studioLampSpotRef.current = lampSpot;
+
+    // Gentle cool-verdigris instrument accent pulled back so it never creates a local bright spot
+    const relicBounce = new THREE.PointLight(0x38bdf8, 2400, 620, 2);
+    relicBounce.position.set(195, 86, -138);
+    scene.add(relicBounce);
+    relicBounceLightRef.current = relicBounce;
+
+    // Broad overhead-distant warm bounce (moved far above the slab to eliminate the old 12mm-high blinding white hotspot!)
+    const tableWarmBounce = new THREE.PointLight(0xffcf88, 950, 520, 2);
+    tableWarmBounce.position.set(-38, 92, 60);
+    scene.add(tableWarmBounce);
+    tableWarmBounceRef.current = tableWarmBounce;
+
+    // Real architectural Studio Softbox panels (RectAreaLight) for smooth glare-free tabletop lighting & elongated specular highlights
+    if (!isSoft) {
+      RectAreaLightUniformsLib.init();
+      const overheadSoftbox = new THREE.RectAreaLight(0xfff4e4, 0.85, 380, 210);
+      overheadSoftbox.position.set(12, 235, 38);
+      overheadSoftbox.lookAt(0, -22, 0);
+      scene.add(overheadSoftbox);
+      overheadSoftboxRef.current = overheadSoftbox;
+
+      const sideStrip = new THREE.RectAreaLight(0xcbe2f7, 0.95, 260, 44);
+      sideStrip.position.set(215, 78, -90);
+      sideStrip.lookAt(0, -6, 0);
+      scene.add(sideStrip);
+      sideStripRef.current = sideStrip;
+    } else {
+      overheadSoftboxRef.current = null;
+      sideStripRef.current = null;
+    }
 
     const contentGroup = new THREE.Group();
     scene.add(contentGroup);
@@ -1359,8 +1762,61 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     controls.minDistance = 40;
     controls.maxDistance = 1800;
     controls.maxPolarAngle = Math.PI * 0.96;
-    controls.addEventListener("start", () => stopIntroAnimation());
-    controls.addEventListener("change", () => requestRender());
+    const syncAdaptiveDpr = (interacting: boolean) => {
+      const mountEl = mountRef.current;
+      if (!mountEl) return;
+      const cw = mountEl.clientWidth || window.innerWidth;
+      const ch = mountEl.clientHeight || window.innerHeight;
+      const dpr = resolveEffectivePixelRatio(
+        viewportQualityRef.current,
+        isSoftwareGlRef.current,
+        interacting
+      );
+      if (Math.abs(renderer.getPixelRatio() - dpr) > 0.01) {
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(cw, ch, false);
+        setBufferInfo({
+          w: renderer.domElement.width,
+          h: renderer.domElement.height,
+          dpr,
+        });
+      }
+    };
+
+    controls.addEventListener("start", () => {
+      stopIntroAnimation();
+      isOrbitingRef.current = true;
+      if (orbitSettleTimerRef.current !== null) {
+        window.clearTimeout(orbitSettleTimerRef.current);
+        orbitSettleTimerRef.current = null;
+      }
+      if (viewportQualityRef.current.dynamicOrbitScale) {
+        syncAdaptiveDpr(true);
+      }
+    });
+    controls.addEventListener("change", () => {
+      if (isOrbitingRef.current && viewportQualityRef.current.dynamicOrbitScale) {
+        if (orbitSettleTimerRef.current !== null) {
+          window.clearTimeout(orbitSettleTimerRef.current);
+        }
+        orbitSettleTimerRef.current = window.setTimeout(() => {
+          orbitSettleTimerRef.current = null;
+          isOrbitingRef.current = false;
+          syncAdaptiveDpr(false);
+          requestRender();
+        }, 160);
+      }
+      requestRender();
+    });
+    controls.addEventListener("end", () => {
+      if (orbitSettleTimerRef.current !== null) {
+        window.clearTimeout(orbitSettleTimerRef.current);
+        orbitSettleTimerRef.current = null;
+      }
+      isOrbitingRef.current = false;
+      syncAdaptiveDpr(false);
+      requestRender();
+    });
     controlsRef.current = controls;
 
     const onLost = (e: Event) => e.preventDefault();
@@ -1386,43 +1842,199 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     const findTableEntity = (
       ev: PointerEvent
     ): {
-      entityType: "stock" | "tool";
+      entityType: "stock" | "tool" | "clamp" | "spoon" | "hole" | "pattern" | "engraving" | "edge" | "smart_plaque";
       entityKey: string;
+      category: string;
       label: string;
       actionHint: string;
+      actionLabel: string;
       stockId?: string;
       toolId?: string;
       toolKind?: TableToolKind;
       isLocked?: boolean;
+      isPegboardSlot?: boolean;
     } | null => {
-      const bay = tableBayGroupRef.current;
-      if (!bay || bay.children.length === 0) return null;
       updateNdc(ev);
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(bay.children, true);
-      for (const h of hits) {
-        const ud = h.object.userData;
-        if (ud?.tableEntityType === "tool" && ud.toolKind) {
+      const summary = smartHoverSummaryRef.current;
+
+      // 1. Priority: Spoon sub-elements (Perforation Hole, Engraved Text, Pattern Relief, Geometry Edges, Spoon Body)
+      const content = contentGroupRef.current;
+      if (content && content.children.length > 0) {
+        const spoonHits = raycaster.intersectObjects(content.children, true);
+        for (const h of spoonHits) {
+          let cur: THREE.Object3D | null = h.object;
+          let foundTag = "";
+          while (cur && cur !== content) {
+            if (cur.userData?.smartTagType) {
+              foundTag = String(cur.userData.smartTagType);
+              break;
+            }
+            cur = cur.parent;
+          }
+          if (foundTag === "hole") {
+            return {
+              entityType: "hole",
+              entityKey: "spoon:hole",
+              category: "HOLE",
+              label: summary.holeLabel,
+              actionHint: summary.holeHint,
+              actionLabel: "Open Hole Menu",
+              isPegboardSlot: true,
+            };
+          }
+          if (foundTag === "engraving") {
+            return {
+              entityType: "engraving",
+              entityKey: "spoon:engraving",
+              category: "TEXT",
+              label: summary.engravingLabel,
+              actionHint: summary.engravingHint,
+              actionLabel: "Edit Engraving",
+              isPegboardSlot: true,
+            };
+          }
+          if (foundTag === "pattern") {
+            return {
+              entityType: "pattern",
+              entityKey: "spoon:pattern",
+              category: "PATTERN",
+              label: summary.patternLabel,
+              actionHint: summary.patternHint,
+              actionLabel: "Open Patterns",
+              isPegboardSlot: true,
+            };
+          }
+          if (foundTag === "edge") {
+            return {
+              entityType: "edge",
+              entityKey: "spoon:edge",
+              category: "EDGE",
+              label: "Geometry Edges & Silhouette",
+              actionHint: summary.edgeHint,
+              actionLabel: "Open Mesh & Planes",
+              isPegboardSlot: true,
+            };
+          }
+          if (foundTag === "spoon") {
+            const p = h.point;
+            const n = h.face?.normal;
+            const nearPerimeter =
+              Math.abs(p.x) > summary.halfL * 0.88 ||
+              Math.abs(p.z) > summary.halfW * 0.80 ||
+              (n ? Math.abs(n.y) < 0.34 : false);
+            if (nearPerimeter) {
+              return {
+                entityType: "edge",
+                entityKey: "spoon:edge",
+                category: "EDGE",
+                label: "Geometry Edge / Rim",
+                actionHint: summary.edgeHint,
+                actionLabel: "Inspect Edges",
+                isPegboardSlot: true,
+              };
+            }
+            return {
+              entityType: "spoon",
+              entityKey: "spoon:body",
+              category: "SPOON",
+              label: summary.spoonLabel,
+              actionHint: summary.spoonHint,
+              actionLabel: "Open Sculpt",
+              isPegboardSlot: true,
+            };
+          }
+        }
+      }
+
+      // 2. Table bay: Tools (with live toolbox data), Clamps (distinct from stock!), and Stock billets
+      const bay = tableBayGroupRef.current;
+      if (bay && bay.children.length > 0) {
+        const hits = raycaster.intersectObjects(bay.children, true);
+        for (const h of hits) {
+          const ud = h.object.userData;
+          if (ud?.smartTagType === "clamp" && ud.stockId) {
+            const isLocked = Boolean(ud.isLocked || tableSetupRef.current?.lockStocksAndClamps);
+            const hitAlert = summary.clampHitCount > 0 ? ` · ${summary.clampHitCount} HIT` : "";
+            return {
+              entityType: "clamp",
+              entityKey: (ud.entityKey as string) || `clamp:${ud.stockId}`,
+              category: "CLAMP",
+              label: `${(ud.label as string) || "Workpiece Clamp"}${hitAlert}`,
+              actionHint: (ud.actionHint as string) || "Click to manage clamps & clearance",
+              actionLabel: "Manage Clamps",
+              stockId: ud.stockId as string,
+              isLocked,
+              isPegboardSlot: true,
+            };
+          }
+          if (ud?.tableEntityType === "tool" && ud.toolKind) {
+            const baseHint = (ud.actionHint as string) || "Click to open tool menu";
+            const withData =
+              summary.toolDataLine &&
+              (ud.toolKind === "end_mill" || ud.toolKind === "ball_nose" || ud.toolKind === "v_bit")
+                ? `${summary.toolDataLine} · ${baseHint}`
+                : baseHint;
+            return {
+              entityType: "tool",
+              entityKey: ud.entityKey as string,
+              category: "TOOL",
+              label: (ud.label as string) || "Tool",
+              actionHint: withData,
+              actionLabel: "Open Tool Menu",
+              toolId: ud.toolId as string,
+              toolKind: ud.toolKind as TableToolKind,
+              isPegboardSlot: Boolean(ud.isPegboardSlot),
+            };
+          }
+          if (ud?.tableEntityType === "stock" && ud.stockId) {
+            const isLocked = Boolean(ud.isLocked || tableSetupRef.current?.lockStocksAndClamps);
+            return {
+              entityType: "stock",
+              entityKey: ud.entityKey as string,
+              category: "STOCK",
+              label: (ud.label as string) || "Stock",
+              actionHint:
+                (ud.actionHint as string) ||
+                (isLocked ? "Stock & clamps locked · Unlock to reposition" : "Click to activate · Drag to move"),
+              actionLabel: "Open Stock Bay",
+              stockId: ud.stockId as string,
+              isLocked,
+            };
+          }
+        }
+      }
+
+      // 3. Inlaid Smart Table live data plaque
+      if (smartTableRef.current?.mesh) {
+        const plaqueHits = raycaster.intersectObject(smartTableRef.current.mesh, false);
+        if (plaqueHits.length > 0) {
           return {
-            entityType: "tool",
-            entityKey: ud.entityKey as string,
-            label: (ud.label as string) || "Tool",
-            actionHint: (ud.actionHint as string) || "Click to deploy · Drag to move",
-            toolId: ud.toolId as string,
-            toolKind: ud.toolKind as TableToolKind,
+            entityType: "smart_plaque",
+            entityKey: "smart_plaque",
+            category: "SMART TABLE",
+            label: "Live Spoon & Tool Data Plaque",
+            actionHint: `${summary.spoonHint} · Click to open full Spec Sheet`,
+            actionLabel: "Open Spec Sheet",
+            isPegboardSlot: true,
           };
         }
-        if (ud?.tableEntityType === "stock" && ud.stockId) {
-          const isLocked = Boolean(ud.isLocked || tableSetupRef.current?.lockStocksAndClamps);
+      }
+
+      // 4. Articulated workshop lamp
+      if (virtualStageRef.current?.studioLampGroup) {
+        const lampHits = raycaster.intersectObject(virtualStageRef.current.studioLampGroup, true);
+        if (lampHits.some((lh) => lh.object.userData?.isStudioLamp)) {
           return {
-            entityType: "stock",
-            entityKey: ud.entityKey as string,
-            label: (ud.label as string) || "Stock",
-            actionHint:
-              (ud.actionHint as string) ||
-              (isLocked ? "Stock & clamps locked · Unlock to reposition" : "Click to activate · Drag to move"),
-            stockId: ud.stockId as string,
-            isLocked,
+            entityType: "tool",
+            entityKey: "studio_lamp",
+            category: "LAMP",
+            label: "Astrolabe Workshop Lamp",
+            actionHint: "Drag to articulate · Shift-drag radius · Click for Optics",
+            actionLabel: "Open Lamp Optics",
+            toolId: "studio_lamp",
+            toolKind: "caliper",
+            isPegboardSlot: false,
           };
         }
       }
@@ -1439,64 +2051,74 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     };
 
     const onPointerDown = (ev: PointerEvent) => {
-      if (sculptToolRef.current === "orbit") {
-        const ent = findTableEntity(ev);
-        if (ent && ev.button === 0) {
-          const hitPt = projectToTablePlane(ev);
-          const cur = tableSetupRef.current;
-          const st =
-            ent.entityType === "stock"
-              ? cur?.stocks.find((s) => s.id === ent.stockId)
-              : undefined;
-          const tl =
-            ent.entityType === "tool"
-              ? cur?.tools.find((t) => t.id === ent.toolId)
-              : undefined;
-          const origX = st?.offsetX ?? tl?.offsetX ?? 0;
-          const origZ = st?.offsetZ ?? tl?.offsetZ ?? 0;
-          tableClickCandidateRef.current = {
-            x: ev.clientX,
-            y: ev.clientY,
-            entityType: ent.entityType,
-            stockId: ent.stockId,
-            toolId: ent.toolId,
-            toolKind: ent.toolKind,
-            origOffsetX: origX,
-            origOffsetZ: origZ,
-            startWorldX: hitPt?.x ?? origX,
-            startWorldZ: hitPt?.z ?? origZ,
-            isActiveStock: Boolean(st?.isActive),
-            isLocked:
-              ent.entityType === "stock" &&
-              Boolean(st?.locked || cur?.lockStocksAndClamps),
-            dragging: false,
-            lastX: origX,
-            lastZ: origZ,
+      // In Pull/Pinch mode, give sculpt control-point spheres priority first, then always allow table tool clicks!
+      if (sculptToolRef.current !== "orbit") {
+        updateNdc(ev);
+        raycaster.setFromCamera(pointerNdc, camera);
+        const hits = raycaster.intersectObjects(cpMeshesRef.current, false);
+        if (hits.length > 0) {
+          const hitCpId = hits[0].object.userData.cpId as string;
+          const currSculpt = designRef.current.parameters.sculptState || getDefaultSculptState();
+          const cp = currSculpt.controlPoints.find((c) => c.id === hitCpId);
+          if (!cp) return;
+          dragStateRef.current = {
+            active: true,
+            cpId: hitCpId,
+            startY: ev.clientY,
+            startX: ev.clientX,
+            origPullY: cp.pullY,
+            origPinch: cp.pinch,
           };
-        } else {
-          tableClickCandidateRef.current = null;
+          setSelectedCpId(hitCpId);
+          controls.enabled = false;
+          renderer.domElement.style.cursor = "ns-resize";
+          return;
         }
-        return;
       }
-      updateNdc(ev);
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(cpMeshesRef.current, false);
-      if (hits.length > 0) {
-        const hitCpId = hits[0].object.userData.cpId as string;
-        const currSculpt = designRef.current.parameters.sculptState || getDefaultSculptState();
-        const cp = currSculpt.controlPoints.find((c) => c.id === hitCpId);
-        if (!cp) return;
-        dragStateRef.current = {
-          active: true,
-          cpId: hitCpId,
-          startY: ev.clientY,
-          startX: ev.clientX,
-          origPullY: cp.pullY,
-          origPinch: cp.pinch,
+
+      // Bench tool objects & unlocked stock remain interactive across Orbit, Pull, AND Pinch modes
+      const ent = findTableEntity(ev);
+      if (ent && ev.button === 0) {
+        const hitPt = projectToTablePlane(ev);
+        const cur = tableSetupRef.current;
+        const st =
+          ent.entityType === "stock"
+            ? cur?.stocks.find((s) => s.id === ent.stockId)
+            : undefined;
+        const tl =
+          ent.entityType === "tool"
+            ? cur?.tools.find((t) => t.id === ent.toolId)
+            : undefined;
+        const origX = st?.offsetX ?? tl?.offsetX ?? 0;
+        const origZ = st?.offsetZ ?? tl?.offsetZ ?? 0;
+        const isLamp = ent.toolId === "studio_lamp";
+        const lampCfg = isLamp ? resolveLampConfig(cur ?? undefined) : undefined;
+        tableClickCandidateRef.current = {
+          x: ev.clientX,
+          y: ev.clientY,
+          entityType: ent.entityType,
+          stockId: ent.stockId,
+          toolId: ent.toolId,
+          toolKind: ent.toolKind,
+          origOffsetX: origX,
+          origOffsetZ: origZ,
+          startWorldX: hitPt?.x ?? origX,
+          startWorldZ: hitPt?.z ?? origZ,
+          isActiveStock: Boolean(st?.isActive),
+          isLocked:
+            ent.entityType === "stock" &&
+            Boolean(st?.locked || cur?.lockStocksAndClamps),
+          isPegboardSlot: Boolean(ent.isPegboardSlot),
+          dragging: false,
+          lastX: origX,
+          lastZ: origZ,
+          origAzimuthDeg: lampCfg?.baseAzimuthDeg,
+          origLowerPitchDeg: lampCfg?.lowerArmPitchDeg,
+          origBaseRadiusMm: lampCfg?.baseRadiusMm,
+          lastLampCfg: lampCfg,
         };
-        setSelectedCpId(hitCpId);
-        controls.enabled = false;
-        renderer.domElement.style.cursor = "ns-resize";
+      } else {
+        tableClickCandidateRef.current = null;
       }
     };
 
@@ -1521,10 +2143,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         return;
       }
 
-      // Live drag-and-drop stocks & virtual tools across the table plane (snapped to T-slot grid)
+      // Direct 3D dragging: articulated lamp OR stocks/virtual tools on the table plane
       const cand = tableClickCandidateRef.current;
-      if (cand && sculptToolRef.current === "orbit") {
-        if (cand.isLocked) {
+      if (cand) {
+        if (cand.isLocked || cand.isPegboardSlot) {
           return;
         }
         const moved = Math.hypot(ev.clientX - cand.x, ev.clientY - cand.y);
@@ -1533,6 +2155,45 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             cand.dragging = true;
             controls.enabled = false;
             renderer.domElement.style.cursor = "grabbing";
+          }
+          if (cand.toolId === "studio_lamp" && virtualStageRef.current) {
+            const dx = ev.clientX - cand.x;
+            const dy = ev.clientY - cand.y;
+            const baseCfg = resolveLampConfig(tableSetupRef.current ?? undefined);
+            let nextAz = (cand.origAzimuthDeg ?? baseCfg.baseAzimuthDeg) + dx * 0.48;
+            if (nextAz > 180) nextAz -= 360;
+            if (nextAz < -180) nextAz += 360;
+            const nextPitch = ev.shiftKey
+              ? baseCfg.lowerArmPitchDeg
+              : Math.max(26, Math.min(88, (cand.origLowerPitchDeg ?? baseCfg.lowerArmPitchDeg) - dy * 0.34));
+            const nextRadius = ev.shiftKey
+              ? Math.max(150, Math.min(295, (cand.origBaseRadiusMm ?? baseCfg.baseRadiusMm) + dy * 0.65))
+              : baseCfg.baseRadiusMm;
+            const nextLampCfg = {
+              ...baseCfg,
+              presetId: "custom" as const,
+              baseAzimuthDeg: Math.round(nextAz),
+              lowerArmPitchDeg: Math.round(nextPitch),
+              baseRadiusMm: Math.round(nextRadius),
+            };
+            cand.lastLampCfg = nextLampCfg;
+            updateStudioLampRig(
+              virtualStageRef.current,
+              nextLampCfg,
+              resolvedStageThemeRef.current,
+              studioLampSpotRef.current,
+              relicBounceLightRef.current,
+              tableWarmBounceRef.current
+            );
+            setHoveredTableItem({
+              key: "studio_lamp",
+              label: `LAMP · AZ ${nextLampCfg.baseAzimuthDeg}° · PITCH ${nextLampCfg.lowerArmPitchDeg}° · ${nextLampCfg.baseRadiusMm}mm`,
+              hint: ev.shiftKey ? "Shift-dragging radius · Release to save" : "Hold Shift to slide radius · Release to save",
+              x: ev.clientX,
+              y: ev.clientY,
+            });
+            requestRender();
+            return;
           }
           const pt = projectToTablePlane(ev);
           const id = cand.entityType === "stock" ? cand.stockId : cand.toolId;
@@ -1564,30 +2225,32 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         }
       }
 
-      if (sculptToolRef.current === "orbit" && ev.target === renderer.domElement) {
+      if (ev.target === renderer.domElement) {
         const ent = findTableEntity(ev);
         const nextKey = ent?.entityKey ?? null;
         if (nextKey !== hoveredEntityKeyRef.current) {
           hoveredEntityKeyRef.current = nextKey;
-          applyTableHoverHighlight(tableBayGroupRef.current, nextKey);
+          applyTableHoverHighlight(
+            tableBayGroupRef.current,
+            nextKey,
+            activeToolActionsRef.current
+          );
           requestRender();
         }
         if (ent) {
-          renderer.domElement.style.cursor = ent.isLocked ? "default" : "pointer";
-          const hint = ent.isLocked
-            ? "Stock & clamps locked · Unlock to move"
-            : ent.actionHint.includes("Drag")
-              ? ent.actionHint
-              : `${ent.actionHint} · Drag to move`;
+          renderer.domElement.style.cursor =
+            ent.isLocked && ent.entityType === "stock" ? "default" : "pointer";
           setHoveredTableItem({
             key: ent.entityKey,
+            category: ent.category,
             label: ent.label,
-            hint,
+            hint: ent.actionHint,
+            actionLabel: ent.actionLabel,
             x: ev.clientX,
             y: ev.clientY,
           });
         } else if (hoveredEntityKeyRef.current === null) {
-          renderer.domElement.style.cursor = "grab";
+          renderer.domElement.style.cursor = sculptToolRef.current === "orbit" ? "grab" : "crosshair";
           setHoveredTableItem((prev) => (prev ? null : prev));
         }
       }
@@ -1607,6 +2270,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         if (cand.dragging) {
           controls.enabled = true;
           renderer.domElement.style.cursor = "grab";
+          if (cand.toolId === "studio_lamp" && cand.lastLampCfg) {
+            commitLampConfigRef.current(cand.lastLampCfg);
+            setHoveredTableItem(null);
+            return;
+          }
           const id = cand.entityType === "stock" ? cand.stockId : cand.toolId;
           if (id) {
             commitTableItemMoveRef.current(cand.entityType, id, cand.lastX, cand.lastZ);
@@ -1616,10 +2284,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         }
         const moved = Math.hypot(ev.clientX - cand.x, ev.clientY - cand.y);
         if (moved < 6) {
-          if (cand.entityType === "stock" && cand.stockId) {
-            handleSelectActiveStockRef.current(cand.stockId);
-          } else if (cand.entityType === "tool" && cand.toolKind) {
-            triggerVirtualToolRef.current(cand.toolKind);
+          if (cand.toolId === "studio_lamp") {
+            setShowLampHud((prev) => {
+              if (!prev) {
+                setShowHoleHud(false);
+              }
+              return !prev;
+            });
+          } else {
+            openSmartTagMenuRef.current(cand.entityType, cand.stockId, cand.toolKind);
           }
         }
       }
@@ -1635,7 +2308,20 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         if (width > 0 && height > 0) {
           camera.aspect = width / height;
           camera.updateProjectionMatrix();
-          renderer.setSize(width, height);
+          const dpr = resolveEffectivePixelRatio(
+            viewportQualityRef.current,
+            isSoftwareGlRef.current,
+            false
+          );
+          renderer.setPixelRatio(dpr);
+          renderer.setSize(width, height, false);
+          renderer.domElement.style.width = `${width}px`;
+          renderer.domElement.style.height = `${height}px`;
+          setBufferInfo({
+            w: renderer.domElement.width,
+            h: renderer.domElement.height,
+            dpr,
+          });
           requestRender();
         }
       }
@@ -1649,6 +2335,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       ro.disconnect();
       stopIntroAnimation();
       hasPlayedIntroRef.current = false;
+      if (orbitSettleTimerRef.current !== null) {
+        window.clearTimeout(orbitSettleTimerRef.current);
+        orbitSettleTimerRef.current = null;
+      }
       if (rafScheduledRef.current !== null) {
         cancelAnimationFrame(rafScheduledRef.current);
         rafScheduledRef.current = null;
@@ -1660,8 +2350,14 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       renderer.domElement.removeEventListener("webglcontextrestored", onRestored);
       window.removeEventListener("reset-spoon-3d-view", onResetView);
       controls.dispose();
+      if (blenderGridRef.current) {
+        blenderGridRef.current.dispose();
+        blenderGridRef.current = null;
+      }
       if (virtualStageRef.current) {
         virtualStageRef.current.dispose();
+        smartTableRef.current?.dispose();
+        smartTableRef.current = null;
         virtualStageRef.current = null;
       }
       woodTexCacheRef.current.forEach((entry) => entry.dispose());
@@ -1699,6 +2395,110 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     };
   }, [applyHeroCameraPose, requestRender, stopIntroAnimation, updateSculptControlPoint]);
 
+  // 1b. Live Sync Blender-Inspired Viewport Resolution, Color Management, Shadows, Anisotropy & Lens FOV
+  useEffect(() => {
+    saveViewportQualityPrefs(viewportQuality);
+    const renderer = rendererRef.current;
+    const camera = cameraRef.current;
+    const mount = mountRef.current;
+    const lampSpot = studioLampSpotRef.current;
+    const scene = sceneRef.current;
+    if (!renderer || !camera || !mount) return;
+
+    const isSoft = isSoftwareGlRef.current;
+    const effectiveDpr = resolveEffectivePixelRatio(viewportQuality, isSoft, false);
+    const w = mount.clientWidth || window.innerWidth;
+    const h = mount.clientHeight || window.innerHeight;
+
+    renderer.setPixelRatio(effectiveDpr);
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = `${w}px`;
+    renderer.domElement.style.height = `${h}px`;
+
+    // Color Management (AgX / ACES / Neutral / Standard + EV Exposure)
+    renderer.toneMapping = resolveThreeToneMapping(viewportQuality.viewTransform);
+    renderer.toneMappingExposure = resolveToneMappingExposure(
+      viewportQuality.viewTransform,
+      viewportQuality.exposureEv
+    );
+
+    // Shadow Map Quality & Softness
+    const shadowsOn = !isSoft && viewportQuality.shadowMapRes > 0;
+    renderer.shadowMap.enabled = shadowsOn;
+    if (lampSpot) {
+      lampSpot.castShadow = shadowsOn;
+      if (shadowsOn) {
+        const res = viewportQuality.shadowMapRes;
+        if (lampSpot.shadow.mapSize.x !== res || lampSpot.shadow.mapSize.y !== res) {
+          lampSpot.shadow.mapSize.set(res, res);
+          if (lampSpot.shadow.map) {
+            lampSpot.shadow.map.dispose();
+            lampSpot.shadow.map = null;
+          }
+        }
+        lampSpot.shadow.radius = viewportQuality.shadowRadius;
+      }
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    // 36×24mm Full-Frame Sensor Focal Length -> Vertical FOV
+    const nextFov = focalLengthMmToFovDeg(viewportQuality.focalLengthMm);
+    if (Math.abs(camera.fov - nextFov) > 0.05) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+
+    // Anisotropic Filtering across wood & stage textures
+    const maxAniso = isSoft
+      ? 1
+      : Math.min(viewportQuality.anisotropy, renderer.capabilities.getMaxAnisotropy());
+    const updateTexAniso = (tex: THREE.Texture | null | undefined) => {
+      if (tex && tex.anisotropy !== maxAniso) {
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+      }
+    };
+    woodTexCacheRef.current.forEach((entry) => {
+      updateTexAniso(entry.map);
+      updateTexAniso(entry.bumpMap);
+      updateTexAniso(entry.roughnessMap);
+    });
+    scene?.traverse((obj) => {
+      const mat = (obj as THREE.Mesh).material;
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        updateTexAniso(std.map);
+        updateTexAniso(std.bumpMap);
+        updateTexAniso(std.roughnessMap);
+        updateTexAniso(std.normalMap);
+      }
+    });
+
+    if (blenderGridRef.current) {
+      updateBlenderPerspectiveGrid(
+        blenderGridRef.current,
+        {
+          visible: viewportQuality.showPerspectiveGrid,
+          majorSpacingMm: viewportQuality.gridMajorSpacingMm,
+          subdivisions: viewportQuality.gridSubdivisions,
+          showAxisColors: viewportQuality.gridAxisColors,
+          opacity: viewportQuality.gridOpacity,
+        },
+        isLightStage,
+        isWarmMineral
+      );
+    }
+
+    setBufferInfo({
+      w: renderer.domElement.width,
+      h: renderer.domElement.height,
+      dpr: effectiveDpr,
+    });
+    requestRender();
+  }, [sceneReadyTick, viewportQuality, isLightStage, isWarmMineral, requestRender]);
+
   // 2. Sync Smart Virtual Woodcraft Backdrop, Lighting Rig & Rotating Grain-Axis Rails
   useEffect(() => {
     const scene = sceneRef.current;
@@ -1713,83 +2513,157 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       showBenchProps
     );
 
+    const lc = tableSetup.lampConfig;
+    const rigMode = lc?.lightingRigMode ?? "balanced";
+    const rigMul =
+      rigMode === "softbox"
+        ? { ambient: 0.92, key: 0.72, fill: 0.95, rim: 0.85, overhead: 1.48, strip: 1.32, spot: 0.45, ibl: 1.05 }
+        : rigMode === "raking"
+        ? { ambient: 0.72, key: 0.88, fill: 0.65, rim: 1.38, overhead: 0.55, strip: 1.55, spot: 1.15, ibl: 0.88 }
+        : rigMode === "dramatic"
+        ? { ambient: 0.42, key: 0.58, fill: 0.42, rim: 1.45, overhead: 0.25, strip: 1.1, spot: 1.35, ibl: 0.65 }
+        : { ambient: 1.0, key: 1.0, fill: 1.0, rim: 1.0, overhead: 1.0, strip: 1.0, spot: 1.0, ibl: 1.0 };
+
+    const ambientMul = Math.max(0, Math.min(2, (lc?.ambientPct ?? 100) / 100)) * rigMul.ambient;
+    const keyMul = Math.max(0, Math.min(2, (lc?.keyLightPct ?? 100) / 100)) * rigMul.key;
+    const fillMul = Math.max(0, Math.min(2, (lc?.fillLightPct ?? 100) / 100)) * rigMul.fill;
+    const rimMul = Math.max(0, Math.min(2, (lc?.rimLightPct ?? 100) / 100)) * rigMul.rim;
+    const overheadMul = Math.max(0, Math.min(2, (lc?.overheadSoftboxPct ?? 100) / 100)) * rigMul.overhead;
+    const stripMul = Math.max(0, Math.min(2, (lc?.sideStripPct ?? 100) / 100)) * rigMul.strip;
+    const iblMul = Math.max(0, Math.min(1.5, (lc?.envIblPct ?? 100) / 100)) * rigMul.ibl;
+    const softComp = isSoftwareGlRef.current ? 1.18 : 1.0;
+
+    scene.environmentIntensity =
+      (resolvedStageTheme === "atelier"
+        ? 0.62
+        : resolvedStageTheme === "drafting"
+        ? 0.58
+        : 0.52) * iblMul;
+
     if (hemiLightRef.current) {
       hemiLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xf7f1ea
+          ? 0xf3e8da
           : resolvedStageTheme === "drafting"
-          ? 0xf8fbff
-          : 0x94a3b8
+          ? 0xf2f7fc
+          : 0x6c829e
       );
       hemiLightRef.current.groundColor.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xb5a090
+          ? 0x8f7968
           : resolvedStageTheme === "drafting"
-          ? 0xcbd5e1
-          : 0x0f172a
+          ? 0xbec8d6
+          : 0x101720
       );
       hemiLightRef.current.intensity =
-        resolvedStageTheme === "atelier"
-          ? 1.05
+        (resolvedStageTheme === "atelier"
+          ? 0.64
           : resolvedStageTheme === "drafting"
-          ? 1.18
-          : 0.56;
+          ? 0.72
+          : 0.44) * ambientMul * softComp;
     }
     if (keyLightRef.current) {
       keyLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xfff3e2
+          ? 0xffebd1
           : resolvedStageTheme === "drafting"
-          ? 0xffffff
-          : 0xffecd1
+          ? 0xfff8ee
+          : 0xffdeb0
       );
       keyLightRef.current.intensity =
-        resolvedStageTheme === "atelier"
-          ? 1.1
+        (resolvedStageTheme === "atelier"
+          ? 0.78
           : resolvedStageTheme === "drafting"
-          ? 1.38
-          : 0.85;
+          ? 0.88
+          : 0.64) * keyMul * softComp;
     }
     if (fillLightRef.current) {
       fillLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xdce6f2
+          ? 0xbfd6e6
           : resolvedStageTheme === "drafting"
-          ? 0xdeeeff
-          : 0x60a5fa
+          ? 0xd2e4f8
+          : 0x4b93c9
       );
       fillLightRef.current.intensity =
-        resolvedStageTheme === "atelier"
-          ? 0.72
+        (resolvedStageTheme === "atelier"
+          ? 0.52
           : resolvedStageTheme === "drafting"
-          ? 0.78
-          : 0.58;
+          ? 0.56
+          : 0.48) * fillMul;
     }
     if (rimLightRef.current) {
       rimLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xdba989
+          ? 0xdfa06e
           : resolvedStageTheme === "drafting"
           ? 0x7dd3fc
-          : 0xf59e0b
+          : 0xf0a64b
       );
-      rimLightRef.current.intensity = isLightStage ? 0.88 : 1.05;
+      rimLightRef.current.intensity = (isLightStage ? 0.82 : 1.08) * rimMul;
     }
-    if (studioLampSpotRef.current) {
-      studioLampSpotRef.current.color.setHex(
+    if (overheadSoftboxRef.current) {
+      overheadSoftboxRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xffe4bc
+          ? 0xfff1dc
           : resolvedStageTheme === "drafting"
-          ? 0xfff4e0
-          : 0xffd596
+          ? 0xf4f8ff
+          : 0xbdd4eb
       );
-      studioLampSpotRef.current.intensity =
-        resolvedStageTheme === "atelier"
-          ? 44000
+      overheadSoftboxRef.current.intensity =
+        (resolvedStageTheme === "atelier"
+          ? 0.72
           : resolvedStageTheme === "drafting"
-          ? 34000
-          : 64000;
+          ? 0.62
+          : 0.42) * overheadMul;
     }
+    if (sideStripRef.current) {
+      sideStripRef.current.color.setHex(
+        resolvedStageTheme === "atelier"
+          ? 0xd8e8f6
+          : resolvedStageTheme === "drafting"
+          ? 0xcfe4fc
+          : 0x67b8e8
+      );
+      sideStripRef.current.intensity =
+        (resolvedStageTheme === "atelier"
+          ? 0.92
+          : resolvedStageTheme === "drafting"
+          ? 0.85
+          : 1.18) * stripMul;
+    }
+
+    if (relicBounceLightRef.current) {
+      relicBounceLightRef.current.color.setHex(
+        resolvedStageTheme === "atelier"
+          ? 0x4fa3a5
+          : resolvedStageTheme === "drafting"
+          ? 0x60a5fa
+          : 0x22d3ee
+      );
+    }
+
+    const effectiveLampCfg = lc
+      ? { ...lc, dimmerPct: Math.max(0, (lc.dimmerPct ?? 100) * rigMul.spot) }
+      : undefined;
+
+    const tel = updateStudioLampRig(
+      virtualStage,
+      effectiveLampCfg,
+      resolvedStageTheme,
+      studioLampSpotRef.current,
+      relicBounceLightRef.current,
+      tableWarmBounceRef.current
+    );
+    setLampTelemetry((prev) =>
+      prev &&
+      prev.distanceMm === tel.distanceMm &&
+      prev.effectiveIntensityPct === tel.effectiveIntensityPct &&
+      prev.coneAngleDeg === tel.coneAngleDeg &&
+      prev.colorHex === tel.colorHex
+        ? prev
+        : tel
+    );
 
     requestRender();
   }, [
@@ -1798,6 +2672,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     isLightStage,
     stressConfig.grainAngleDeg,
     showBenchProps,
+    tableSetup.lampConfig,
     requestRender,
   ]);
 
@@ -1809,8 +2684,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     const geometriesToDispose = new Set<THREE.BufferGeometry>();
     const materialsToDispose = new Set<THREE.Material>();
     const texturesToDispose = new Set<THREE.Texture>();
-    while (group.children.length > 0) {
-      const obj = group.children[0];
+    for (const obj of [...group.children]) {
+      if (obj.name === "spoon_branch_compare_ghost") continue;
       obj.traverse((child) => {
         const geo = (child as THREE.Mesh).geometry;
         if (geo) geometriesToDispose.add(geo);
@@ -1875,6 +2750,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       );
       group.add(overlayGroup);
       framingMesh = spoonMesh;
+    }
+    if (framingMesh) {
+      framingMesh.userData.smartTagType = "spoon";
     } else if (
       reviewMode === "hyper_white" ||
       reviewMode === "frosted_quartz" ||
@@ -2101,6 +2979,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         acrylicShellMatsRef.current.rimMat = rimMat;
         const rimLine = new THREE.Line(rimGeo, rimMat);
         rimLine.name = "spoon_cad_rim";
+        rimLine.userData.smartTagType = "edge";
         rimLine.renderOrder = 5;
         group.add(rimLine);
       }
@@ -2113,6 +2992,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       });
       const creaseLines = new THREE.LineSegments(creaseGeo, creaseMat);
       creaseLines.name = "spoon_cad_creases";
+      creaseLines.userData.smartTagType = "edge";
       creaseLines.renderOrder = 4;
       group.add(creaseLines);
     }
@@ -2168,7 +3048,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     // Enhanced 3D Surface Pattern Visualization (merged single-draw-call ribbons / grooves / laser / dots)
     if (showPatterns && patternResult && patternCfg.enabled && patternCfg.mode !== "none") {
       const pGroup = createPatternVisualizationGroup(patternResult, effectivePatternCfg, patPalette);
+      pGroup.userData.smartTagType = "pattern";
       pGroup.traverse((obj) => {
+        obj.userData.smartTagType = "pattern";
         if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry) {
           activePatternReliefGeosRef.current.push((obj as THREE.Mesh).geometry);
         }
@@ -2201,7 +3083,29 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         isLightStage,
         requestRender
       );
-      if (engraveGroup) group.add(engraveGroup);
+      if (engraveGroup) {
+        engraveGroup.userData.smartTagType = "engraving";
+        engraveGroup.traverse((obj) => {
+          obj.userData.smartTagType = "engraving";
+        });
+        group.add(engraveGroup);
+      }
+    }
+
+    // Master-Level Hanging Hole Opening (Round / Teardrop / Slot + Fillet / Chamfer + Pocket Preview)
+    const holeGroup = buildHangingHole3DGroup(
+      design.parameters,
+      design.topGeometry,
+      meshData.midX,
+      isLightStage,
+      isWarmMineral
+    );
+    if (holeGroup) {
+      holeGroup.userData.smartTagType = "hole";
+      holeGroup.traverse((obj) => {
+        obj.userData.smartTagType = "hole";
+      });
+      group.add(holeGroup);
     }
 
     // Optional 3D CNC Stock Block Wireframe + Registration Index Pins
@@ -2925,10 +3829,29 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     }
     const benchY = virtualStageRef.current?.benchGroup.position.y ?? Math.min(-16, heroFrameRef.current.minY - 9);
     root.position.y = benchY;
-    const bay = createTableCustomItemsGroup(tableSetup, 0, isLightStage, isWarmMineral);
+    if (blenderGridRef.current) {
+      blenderGridRef.current.group.position.y = benchY + 22;
+    }
+    const bay = createTableCustomItemsGroup(
+      tableSetup,
+      0,
+      isLightStage,
+      isWarmMineral,
+      activeToolActionsRef.current
+    );
     root.add(bay);
     requestRender();
   }, [sceneReadyTick, tableSetup, isLightStage, isWarmMineral, requestRender]);
+
+  // 7f-b. Zero-rebuild sync of active bench tool highlight rings when switching menus
+  useEffect(() => {
+    applyTableHoverHighlight(
+      tableBayGroupRef.current,
+      hoveredEntityKeyRef.current,
+      activeToolActions
+    );
+    requestRender();
+  }, [activeToolActions, requestRender]);
 
   // 7g. Sync Live 3D Cross-Section Slicing Plane Ring with Permanent Section HUD
   useEffect(() => {
@@ -3125,6 +4048,75 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     [stopIntroAnimation, applyHeroCameraPose]
   );
 
+  const handleSelectMoodPreset = useCallback(
+    (mood: StudioMoodPreset) => {
+      setActiveMoodId(mood.id);
+      setBackdropMode(mood.backdropMode);
+      const posePreset =
+        LAMP_POSE_PRESETS.find((p) => p.id === mood.lampPresetId) ?? LAMP_POSE_PRESETS[0];
+      updateTableSetup({
+        ...tableSetup,
+        lampConfig: {
+          ...resolveLampConfig(tableSetup),
+          ...posePreset.config,
+          lightingRigMode: mood.rigMode,
+        },
+      });
+      setCameraPreset(mood.cameraView);
+    },
+    [tableSetup, updateTableSetup, setCameraPreset]
+  );
+
+  const applyWorkspaceLayout = useCallback(
+    (mode: "sculpt" | "shop" | "batch" | "inspect") => {
+      setWorkspaceMode(mode);
+      if (mode === "sculpt") {
+        setShowGcodePreview(false);
+        setShowBatchExportModal(false);
+        setShowTableBay(false);
+        setShowSpecPlate(false);
+        setShowLampHud(false);
+        setSculptTool("pull");
+        setShowPoints(true);
+        setDockTab("patterns");
+        setDockOpen(true);
+      } else if (mode === "shop") {
+        setShowPoints(false);
+        setSculptTool("orbit");
+        setShowBatchExportModal(false);
+        setShowSpecPlate(false);
+        setShowHoleHud(false);
+        setShowLampHud(false);
+        setEngravingHudOpen(false);
+        setShowGcodePreview(true);
+        setDockOpen(false);
+      } else if (mode === "batch") {
+        setShowPoints(false);
+        setSculptTool("orbit");
+        setShowGcodePreview(false);
+        setShowSpecPlate(false);
+        setShowHoleHud(false);
+        setShowLampHud(false);
+        setEngravingHudOpen(false);
+        setDockOpen(false);
+        setShowBatchExportModal(true);
+      } else {
+        // Inspect — calm unobstructed view with lighting/camera moods ready
+        setShowPoints(false);
+        setSculptTool("orbit");
+        setShowGcodePreview(false);
+        setShowBatchExportModal(false);
+        setShowTableBay(false);
+        setShowHoleHud(false);
+        setShowLampHud(false);
+        setEngravingHudOpen(false);
+        setDockTab("moods");
+        setDockOpen(true);
+      }
+    },
+    [setEngravingHudOpen]
+  );
+
   // Global clean studio keyboard shortcuts (1-4 views, O/P/N tools, W grain stress, S section HUD, H dock, ? guide)
   useEffect(() => {
     const onStudioKeyDown = (e: KeyboardEvent) => {
@@ -3205,6 +4197,128 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       sculpt.remesh,
     ]
   );
+
+  // Sync live data into the 3D Smart Table inlaid plaque + emergent hover tag summaries
+  useEffect(() => {
+    const hole = design.parameters.hangingHole;
+    const holeOn = Boolean(hole?.enabled ?? design.parameters.hasHangingHole);
+    const holeShape = hole?.shape ? hole.shape.replace("_", " ") : "round";
+    const holeDia = hole?.diameterMm ?? design.parameters.hangingHoleDiameter ?? 7;
+    const holeEdge = hole?.edgeProfile ?? "fillet";
+    const holePocket = hole?.pocketStyle ? hole.pocketStyle.replace("_", " ") : "spiral";
+
+    const hc = design.parameters.handleCustomization;
+    const engraveTxt = hc?.enabled && hc.text ? hc.text.trim() : "";
+
+    const patOn = patternCfg.enabled && patternCfg.mode !== "none";
+    const patSummary = patOn
+      ? `${patternCfg.mode.replace("_", " ")} · ${(patternCfg.depthMm ?? 1.2).toFixed(1)}mm`
+      : "None";
+
+    const clampRaw = activeStock?.clampStyle ?? "corner_l";
+    const clampLabel =
+      clampRaw === "corner_l"
+        ? "Corner L"
+        : clampRaw === "low_profile"
+        ? "Low Toe"
+        : clampRaw === "vacuum"
+        ? "Vacuum"
+        : "No Clamps";
+
+    const toolLabel = (cncInput.toolType || "end_mill").replace("_", " ").toUpperCase();
+    const toolSpec = `Ø${(cncInput.toolDiameterMm || 3.175).toFixed(2)}mm ${cncInput.flutes || 2}F`;
+    const rpmFeed = `${cncInput.rpm || 16000} RPM · ${cncInput.feedMmMin || 1200} mm/min`;
+
+    smartHoverSummaryRef.current = {
+      spoonLabel: `${design.name || "Spoon"} · ${woodFeedSafety.woodName}`,
+      spoonHint: `${Math.round(fabMetrics.overallLengthMm)}×${Math.round(fabMetrics.bowlWidthMm)}×${fabMetrics.handleThicknessMm.toFixed(1)}mm · ${Math.round(fabMetrics.massGrams)}g`,
+      edgeHint: `Perimeter rim & profile · ${fabMetrics.handleThicknessMm.toFixed(1)}mm thick`,
+      holeLabel: holeOn ? `Hole · Ø${holeDia}mm ${holeShape}` : "Hanging Hole (Off)",
+      holeHint: holeOn ? `${holeEdge} edge · ${holePocket} pocket` : "Click to configure hanging perforation",
+      patternLabel: patOn ? `Pattern · ${patternCfg.mode.replace("_", " ")}` : "Surface Pattern",
+      patternHint: patOn ? `${(patternCfg.depthMm ?? 1.2).toFixed(1)}mm relief depth` : "Click to add carved surface pattern",
+      engravingLabel: engraveTxt ? `Engraved: "${engraveTxt}"` : "Handle Engraving",
+      engravingHint: hc?.enabled ? `${(hc.depthMm ?? 0.9).toFixed(1)}mm depth on handle plane` : "Click to engrave custom text",
+      toolDataLine: `${toolSpec} · ${rpmFeed}`,
+      halfL: Math.max(40, (fabMetrics.overallLengthMm || 220) * 0.5),
+      halfW: Math.max(12, (fabMetrics.bowlWidthMm || 46) * 0.5),
+      clampHitCount: woodFeedSafety.clampHitCount,
+    };
+
+    openSmartTagMenuRef.current = (tagType, stockId, toolKind) => {
+      if (tagType === "hole") {
+        setShowLampHud(false);
+        setShowHoleHud(true);
+      } else if (tagType === "engraving") {
+        setShowHoleHud(false);
+        setShowLampHud(false);
+        setEngravingHudOpen(true);
+      } else if (tagType === "pattern") {
+        setDockTab("patterns");
+        setDockOpen(true);
+      } else if (tagType === "edge") {
+        setDockTab("remesh");
+        setDockOpen(true);
+      } else if (tagType === "spoon") {
+        setDockTab("render");
+        setDockOpen(true);
+      } else if (tagType === "clamp") {
+        setShowTableBay(true);
+      } else if (tagType === "stock") {
+        if (stockId) handleSelectActiveStockRef.current(stockId);
+        setShowTableBay(true);
+      } else if (tagType === "smart_plaque") {
+        setShowSpecPlate((v) => !v);
+      } else if (tagType === "tool" && toolKind) {
+        triggerVirtualToolRef.current(toolKind);
+      }
+    };
+
+    const data: SmartTableDisplayData = {
+      spoonName: design.name || "Spoon",
+      lengthMm: fabMetrics.overallLengthMm || design.parameters.overallLength || 220,
+      widthMm: fabMetrics.bowlWidthMm || design.parameters.bowlWidth || 46,
+      thicknessMm: fabMetrics.handleThicknessMm || 8,
+      bowlDepthMm: fabMetrics.bowlDepthMm || 9,
+      volumeCm3: fabMetrics.volumeCm3 || 0,
+      weightG: fabMetrics.massGrams || 0,
+      woodName: woodFeedSafety.woodName,
+      jankaLbf: woodFeedSafety.jankaLbf,
+      grainAngleDeg: stressConfig.grainAngleDeg || 0,
+      emcPct: woodcraftInsights.emcPct,
+      holeEnabled: holeOn,
+      holeSummary: `Ø${holeDia}mm ${holeShape}`,
+      holeDetail: `${holeEdge} edge · ${holePocket} pocket`,
+      patternSummary: patSummary,
+      engravingText: engraveTxt,
+      toolLabel,
+      toolSpec,
+      rpmFeed,
+      chipLoadMm: woodFeedSafety.chipLoadMm,
+      chipLoadBadge: woodFeedSafety.badgeLabel,
+      clampLabel,
+      clampHitCount: woodFeedSafety.clampHitCount,
+    };
+
+    if (smartTableRef.current) {
+      updateSmartTableDisplay(smartTableRef.current, data, resolvedStageTheme);
+      requestRender();
+    }
+  }, [
+    sceneReadyTick,
+    design.name,
+    design.parameters,
+    fabMetrics,
+    patternCfg,
+    activeStock?.clampStyle,
+    cncInput,
+    woodFeedSafety,
+    stressConfig.grainAngleDeg,
+    woodcraftInsights.emcPct,
+    resolvedStageTheme,
+    setEngravingHudOpen,
+    requestRender,
+  ]);
 
   const handleContextAction = useCallback(
     (key: NonNullable<SmartContextAlert["actionKey"]>) => {
@@ -3445,12 +4559,22 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         </button>
 
         <button
-          onClick={() =>
-            updateTableSetup({
-              ...tableSetup,
-              lockStocksAndClamps: !tableSetup.lockStocksAndClamps,
-            })
-          }
+          onClick={() => {
+            const nextLocked = !tableSetup.lockStocksAndClamps;
+            updateTableSetup(
+              {
+                ...tableSetup,
+                lockStocksAndClamps: nextLocked,
+              },
+              {
+                action: nextLocked ? "Lock Stock & Clamps" : "Unlock Stock & Clamps",
+                description: nextLocked
+                  ? "Position locked against accidental moves"
+                  : "Stock & clamps unlocked for positioning",
+                category: "snapshot",
+              }
+            );
+          }}
           className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
             tableSetup.lockStocksAndClamps ? hudChipOn : hudChipOff
           }`}
@@ -3487,6 +4611,49 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
               className={`absolute right-0 mt-1.5 w-[204px] rounded-xl p-1.5 grid grid-cols-2 gap-1 font-mono z-40 ${hudPanel}`}
             >
               {[
+                {
+                  label: "Hole",
+                  active: showHoleHud,
+                  tone: "",
+                  toggle: () => {
+                    const next = !showHoleHud;
+                    closeOtherTopPanels();
+                    setShowHoleHud(next);
+                  },
+                },
+                {
+                  label: "Lamp",
+                  active: showLampHud,
+                  tone: "",
+                  toggle: () => {
+                    const next = !showLampHud;
+                    closeOtherTopPanels();
+                    setShowLampHud(next);
+                  },
+                },
+                {
+                  label: "Pegboard",
+                  active: tableSetup.toolLayoutMode === "pegboard",
+                  tone: "",
+                  toggle: () => {
+                    const nextMode =
+                      tableSetup.toolLayoutMode === "pegboard" ? "bench" : "pegboard";
+                    updateTableSetup(
+                      { ...tableSetup, toolLayoutMode: nextMode },
+                      {
+                        action:
+                          nextMode === "pegboard"
+                            ? "Switch to Pegboard Array"
+                            : "Switch to Bench Layout",
+                        description:
+                          nextMode === "pegboard"
+                            ? "All tools racked on perforated pegboard table"
+                            : "Tools arranged freely around stock",
+                        category: "snapshot",
+                      }
+                    );
+                  },
+                },
                 {
                   label: "Spec Sheet",
                   active: showSpecPlate,
@@ -3697,23 +4864,49 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         );
       })()}
 
-      {/* Collapsible Bottom Control Dock (Hyper-White Transparent Sci-Fi Chrome) */}
+      {/* Unified Collapsible Bottom Control Dock (Workspace Layouts, Tools, Live Shop Safety & Moods) */}
       <div
-        className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(96vw,960px)] rounded-xl overflow-hidden transition-colors duration-200 ${hudPanel}`}
+        className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(97vw,1080px)] rounded-xl overflow-hidden transition-colors duration-200 ${hudPanel}`}
       >
         <div
-          className={`flex items-center justify-between px-3 py-1.5 ${
+          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 ${
             dockOpen ? `border-b ${hudDivider}` : ""
-          } ${isLightStage ? "bg-white/60" : "bg-white/[0.04]"}`}
+          } ${isLightStage ? "bg-white/60" : "bg-[#090f1a]/92"}`}
         >
+          {/* Left: One-Click Workspace Layouts */}
           <div className="flex items-center gap-1 overflow-x-auto">
+            <div className={`flex items-center gap-0.5 pr-2 mr-1 border-r ${hudDivider}`}>
+              {(
+                [
+                  { id: "inspect", label: "Inspect" },
+                  { id: "sculpt", label: "Sculpt" },
+                  { id: "shop", label: "Shop" },
+                  { id: "batch", label: "Batch" },
+                ] as const
+              ).map((wm) => {
+                const active = workspaceMode === wm.id;
+                return (
+                  <button
+                    key={wm.id}
+                    onClick={() => applyWorkspaceLayout(wm.id)}
+                    className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-[0.06em] border transition-colors whitespace-nowrap shrink-0 ${
+                      active ? hudChipOn : hudChipOff
+                    }`}
+                  >
+                    {wm.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {(
               [
-                { id: "patterns", label: "Patterns & CNC", icon: Layers },
-                { id: "remesh", label: "TopoMesh & Tabs", icon: Grid3x3 },
-                { id: "stress", label: "Stress & Grain", icon: Activity },
-                { id: "render", label: "Transparent Views", icon: SlidersHorizontal },
-                { id: "planes", label: "Subdiv Planes", icon: Scissors },
+                { id: "moods", label: "Moods", icon: Eye },
+                { id: "patterns", label: "Patterns", icon: Layers },
+                { id: "remesh", label: "Mesh", icon: Grid3x3 },
+                { id: "stress", label: "Stress", icon: Activity },
+                { id: "render", label: "Finish", icon: SlidersHorizontal },
+                { id: "planes", label: "Planes", icon: Scissors },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -3729,20 +4922,44 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                       updateStress({ showAnalyticsPanel: true });
                     }
                   }}
-                  className={`px-2.5 py-1 rounded text-[11px] font-bold flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2 py-1 rounded text-[10.5px] font-bold flex items-center gap-1 border transition-colors whitespace-nowrap shrink-0 ${
                     isSel ? hudBtnActive : hudBtnInactive
                   }`}
                 >
                   <Icon className="w-3 h-3" />
-                  <span>{tab.label}</span>
+                  <span className="hidden md:inline">{tab.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className={`flex items-center gap-2.5 text-[10px] shrink-0 ${hudMuted}`}>
+          {/* Right: Live Wood Chip Load & Clamp Status + Opacity + View + Collapse */}
+          <div className={`flex items-center gap-2 text-[10px] shrink-0 ${hudMuted}`}>
+            <button
+              onClick={() => applyWorkspaceLayout("shop")}
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tabular-nums whitespace-nowrap shrink-0 border transition-colors ${
+                woodFeedSafety.clampStatus === "collision" ||
+                woodFeedSafety.status === "overload" ||
+                woodFeedSafety.status === "burn_risk"
+                  ? "bg-red-950/75 border-red-400/50 text-red-200"
+                  : woodFeedSafety.status === "chatter"
+                  ? "bg-amber-950/70 border-amber-400/50 text-amber-200"
+                  : isLightStage
+                  ? "bg-emerald-50 border-emerald-600/30 text-emerald-900"
+                  : "bg-emerald-950/55 border-emerald-400/30 text-emerald-200"
+              }`}
+              title={`${woodFeedSafety.advice} (Click to open CNC Shop view)`}
+            >
+              <span>CL {woodFeedSafety.chipLoadMm.toFixed(3)}</span>
+              {woodFeedSafety.clampHitCount > 0 ? (
+                <span>· CLAMP ×{woodFeedSafety.clampHitCount}</span>
+              ) : (
+                <span>· {woodFeedSafety.badgeLabel}</span>
+              )}
+            </button>
+
             <label
-              className="hidden sm:flex items-center gap-1.5"
+              className="hidden lg:flex items-center gap-1.5"
               title="Adjust acrylic & ghost transparency"
             >
               <span className="uppercase tracking-wider text-[9px] font-bold">Opacity</span>
@@ -3753,12 +4970,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                 step="0.02"
                 value={surfaceOpacity}
                 onChange={(e) => setSurfaceOpacity(parseFloat(e.target.value))}
-                className={`w-16 h-1 cursor-pointer ${
+                className={`w-14 h-1 cursor-pointer ${
                   isWarmMineral
                     ? "accent-[#8a5f52]"
                     : isLightStage
                     ? "accent-slate-900"
-                    : "accent-white"
+                    : "accent-amber-400"
                 }`}
               />
               <span className="tabular-nums font-bold w-7 text-right">
@@ -3766,9 +4983,18 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
               </span>
             </label>
             <button
+              onClick={() => setShowViewportQuality((v) => !v)}
+              className={`hidden sm:inline-block px-2 py-0.5 rounded text-[9.5px] font-bold tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                showViewportQuality ? hudChipOn : hudChipOff
+              }`}
+              title="Blender-inspired viewport resolution (DPR), AgX color management, shadow map & lens focal length"
+            >
+              {formatShortViewTransform(viewportQuality.viewTransform)} · {viewportQuality.focalLengthMm}mm
+            </button>
+            <button
               onClick={() => setDockOpen((v) => !v)}
               className={`p-1 rounded transition-colors ${hudBtnInactive}`}
-              title={dockOpen ? "Collapse Dock" : "Expand Dock"}
+              title={dockOpen ? "Collapse Dock (H)" : "Expand Dock (H)"}
             >
               {dockOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
             </button>
@@ -3777,6 +5003,57 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
         {dockOpen && (
           <div className="p-3 text-xs space-y-2.5">
+            {/* TAB 0: SIDE-BY-SIDE LIGHTING & CAMERA MOODS */}
+            {dockTab === "moods" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[9px] font-mono uppercase">
+                  <span className={`font-bold ${hudMuted}`}>
+                    Side-by-Side Lighting &amp; Camera Moods · Drag the 3D lamp directly to adjust angle
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setShowLampHud((v) => !v)}
+                      className={`px-2 py-0.5 rounded text-[8.5px] font-bold ${
+                        showLampHud ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Lamp Optics
+                    </button>
+                    <button
+                      onClick={() => setShowHoleHud((v) => !v)}
+                      className={`px-2 py-0.5 rounded text-[8.5px] font-bold ${
+                        showHoleHud ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Hole
+                    </button>
+                    <button
+                      onClick={() => setShowTableBay((v) => !v)}
+                      className={`px-2 py-0.5 rounded text-[8.5px] font-bold ${
+                        showTableBay ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Table
+                    </button>
+                    <button
+                      onClick={() => setShowToolboxStrip((v) => !v)}
+                      className={`px-2 py-0.5 rounded text-[8.5px] font-bold ${
+                        showToolboxStrip ? hudChipOn : hudChipOff
+                      }`}
+                    >
+                      Toolbox Data
+                    </button>
+                  </div>
+                </div>
+                <MoodPresetsStrip
+                  activeMoodId={activeMoodId}
+                  isLightStage={isLightStage}
+                  isWarmMineral={isWarmMineral}
+                  onSelectMood={handleSelectMoodPreset}
+                />
+              </div>
+            )}
+
             {/* TAB 1: ENHANCED SURFACE PATTERNS & 3D CNC VECTOR TOOLS */}
             {dockTab === "patterns" && (
               <div className="space-y-2.5">
@@ -5518,6 +6795,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           clampHitCount={gcodeCollisionReport?.clampHits ?? 0}
           visibleStockCount={visibleStockCount}
           onAutoAvoidClamps={handleAutoAvoidClamps}
+          woodFeedSafety={woodFeedSafety}
+          onAutoTuneFeeds={handleAutoTuneFeeds}
           onExportBatch={handleExportBatchGcode}
           onRequestExport={(proceed) => {
             if (safetySummary.readyToCut) {
@@ -5701,12 +6980,22 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           onChangeSectionT={(t) =>
             updateTableSetup({ ...tableSetup, crossSectionT: t })
           }
-          onToggleLockAll={() =>
-            updateTableSetup({
-              ...tableSetup,
-              lockStocksAndClamps: !tableSetup.lockStocksAndClamps,
-            })
-          }
+          onToggleLockAll={() => {
+            const nextLocked = !tableSetup.lockStocksAndClamps;
+            updateTableSetup(
+              {
+                ...tableSetup,
+                lockStocksAndClamps: nextLocked,
+              },
+              {
+                action: nextLocked ? "Lock Stock & Clamps" : "Unlock Stock & Clamps",
+                description: nextLocked
+                  ? "Position locked against accidental moves"
+                  : "Stock & clamps unlocked for positioning",
+                category: "snapshot",
+              }
+            );
+          }}
           onClose={() => setShowSpecPlate(false)}
         />
       )}
@@ -5738,8 +7027,58 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           isWarmMineral={isWarmMineral}
           onChange={updateTableSetup}
           onTriggerToolAction={triggerVirtualToolAction}
+          activeToolActions={activeToolActions}
           onOpenBatchExport={() => setShowBatchExportModal(true)}
           onClose={() => setShowTableBay(false)}
+        />
+      )}
+
+      {/* Master Hanging Hole Opening Toolset (Fillet, Chamfer, Slot/Teardrop & CNC Pocketing) */}
+      {showHoleHud && (
+        <HangingHoleHUD
+          params={design.parameters}
+          topGeometry={design.topGeometry}
+          midX={spoonMidX}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onChange={(nextHole) =>
+            updateParametersBatch(
+              {
+                hangingHole: nextHole,
+                hasHangingHole: nextHole.enabled,
+                hangingHoleDiameter: nextHole.diameterMm,
+                hangingHoleOffset: nextHole.offsetFromTipMm,
+              },
+              {
+                action: `Hole · ${nextHole.shape.replace("_", " ")} (${nextHole.edgeProfile})`,
+                description: `Ø${nextHole.diameterMm}mm · ${nextHole.pocketStyle.replace("_", " ")}`,
+                category: "snapshot",
+              }
+            )
+          }
+          onOpenCncSim={() => {
+            setShowHoleHud(false);
+            setShowGcodePreview(true);
+            setGcodePlaying(false);
+          }}
+          onClose={() => setShowHoleHud(false)}
+        />
+      )}
+
+      {/* Articulated Workshop Lamp & Physical Inverse-Square Lighting Toolset */}
+      {showLampHud && (
+        <LampLightingHUD
+          lampConfig={resolveLampConfig(tableSetup)}
+          telemetry={lampTelemetry}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          activeMoodId={activeMoodId}
+          onSelectMood={handleSelectMoodPreset}
+          onChange={(nextLamp) => {
+            setActiveMoodId(null);
+            updateTableSetup({ ...tableSetup, lampConfig: nextLamp });
+          }}
+          onClose={() => setShowLampHud(false)}
         />
       )}
 
@@ -5820,23 +7159,92 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         />
       )}
 
-      {/* Minimal Diegetic Pointer Tooltip for Hovering 3D Stocks & Virtual Tools */}
+      {/* Live Toolbox Perimeter Readout Strip (shows active CNC tool & spoon quick-access menus around the table) */}
+      {showToolboxStrip && !showGcodePreview && !showBatchExportModal && (
+        <div
+          className={`hidden md:flex fixed left-3 ${dockOpen ? "bottom-[232px]" : "bottom-[60px]"} z-10 items-center gap-2 px-2.5 py-1.5 rounded-lg border font-mono text-[8.5px] tabular-nums transition-all duration-150 ${
+            isLightStage
+              ? "bg-[#f6f1ea]/92 border-[#3b312d]/14 text-[#2d2522]"
+              : "bg-[#08101c]/90 border-amber-400/25 text-slate-200"
+          }`}
+        >
+          <button
+            onClick={() => setShowTableBay(true)}
+            className="text-left hover:opacity-100 opacity-90 transition-opacity"
+            title="Click to configure active CNC tool, stock & clamps"
+          >
+            <div className={`text-[7px] uppercase font-bold ${isLightStage ? "text-[#8a5b3c]" : "text-amber-300/90"}`}>
+              Toolbox · {(cncInput.toolType || "end_mill").replace("_", " ")}
+            </div>
+            <div className="font-bold">
+              Ø{(cncInput.toolDiameterMm || 3.175).toFixed(2)}mm · {cncInput.flutes || 2}F · {cncInput.rpm || 16000} RPM · {cncInput.feedMmMin || 1200} mm/min
+            </div>
+          </button>
+          <span className="h-5 w-px bg-current/15" />
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { label: "Stock", onClick: () => openSmartTagMenuRef.current("stock") },
+                { label: "Clamps", onClick: () => openSmartTagMenuRef.current("clamp") },
+                { label: "Hole", onClick: () => openSmartTagMenuRef.current("hole") },
+                { label: "Pattern", onClick: () => openSmartTagMenuRef.current("pattern") },
+                { label: "Text", onClick: () => openSmartTagMenuRef.current("engraving") },
+                { label: "Edges", onClick: () => openSmartTagMenuRef.current("edge") },
+              ] as const
+            ).map((q) => (
+              <button
+                key={q.label}
+                onClick={q.onClick}
+                className={`px-1.5 py-0.5 rounded text-[7.5px] font-bold uppercase transition-colors ${
+                  isLightStage
+                    ? "bg-black/[0.05] hover:bg-black/[0.12]"
+                    : "bg-white/[0.07] hover:bg-white/[0.16]"
+                }`}
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Emergent Interactive Tag on Hover (Spoon, Edges, Hole, Patterns, Text, Clamps, Stock, Tools, Lamp) */}
       {hoveredTableItem && (
         <div
-          className={`fixed z-40 pointer-events-none px-2.5 py-1.5 rounded-lg border font-mono max-w-[230px] ${
+          className={`fixed z-40 pointer-events-none px-2.5 py-1.5 rounded-lg border font-mono max-w-[265px] ${
             isLightStage
-              ? "bg-white/95 border-slate-900/18 text-slate-900 shadow-lg"
-              : "bg-[#060d18]/94 border-cyan-400/40 text-slate-100 shadow-xl"
+              ? "bg-[#faf7f2]/96 border-[#3b312d]/22 text-[#241c18] shadow-lg"
+              : "bg-[#060d18]/95 border-amber-400/45 text-slate-100 shadow-xl"
           }`}
           style={{
-            left: Math.min(window.innerWidth - 245, hoveredTableItem.x + 14),
-            top: Math.max(12, hoveredTableItem.y - 44),
+            left: Math.min(window.innerWidth - 280, hoveredTableItem.x + 14),
+            top: Math.max(12, hoveredTableItem.y - 54),
           }}
         >
-          <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] leading-tight">
+          <div className="flex items-center justify-between gap-2">
+            {hoveredTableItem.category && (
+              <span
+                className={`text-[7px] font-bold uppercase tracking-[0.12em] px-1 py-0.5 rounded ${
+                  hoveredTableItem.category === "CLAMP" && woodFeedSafety.clampHitCount > 0
+                    ? "bg-red-600 text-white"
+                    : isLightStage
+                    ? "bg-[#3b312d]/10 text-[#6e462d]"
+                    : "bg-amber-400/18 text-amber-200"
+                }`}
+              >
+                {hoveredTableItem.category}
+              </span>
+            )}
+            {hoveredTableItem.actionLabel && (
+              <span className={`text-[7px] uppercase tracking-wider ${isLightStage ? "text-slate-500" : "text-cyan-300/80"}`}>
+                {hoveredTableItem.actionLabel} ↗
+              </span>
+            )}
+          </div>
+          <div className="text-[9.5px] font-bold uppercase tracking-[0.06em] leading-tight mt-0.5">
             {hoveredTableItem.label}
           </div>
-          <div className={`text-[8px] leading-snug mt-0.5 ${isLightStage ? "text-slate-500" : "text-cyan-200/70"}`}>
+          <div className={`text-[8px] leading-snug mt-0.5 tabular-nums ${isLightStage ? "text-slate-600" : "text-slate-300/85"}`}>
             {hoveredTableItem.hint}
           </div>
         </div>
@@ -6049,6 +7457,28 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           }}
           onRunAction={handleContextAction}
           onClose={() => setShowContextHud(false)}
+        />
+      )}
+      {/* Blender-Inspired Viewport Resolution & Color Management Popover */}
+      {showViewportQuality && (
+        <ViewportQualityPopover
+          config={viewportQuality}
+          bufferWidth={bufferInfo.w}
+          bufferHeight={bufferInfo.h}
+          effectiveDpr={bufferInfo.dpr}
+          isSoftwareGl={isSoftwareGlRef.current}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onChange={(patch) => setViewportQuality((prev) => ({ ...prev, ...patch }))}
+          onApplyPreset={(presetId: Exclude<ViewportQualityPresetId, "custom">) => {
+            const preset = VIEWPORT_QUALITY_PRESETS[presetId];
+            setViewportQuality((prev) => ({
+              ...prev,
+              ...preset.config,
+              preset: presetId,
+            }));
+          }}
+          onClose={() => setShowViewportQuality(false)}
         />
       )}
     </div>

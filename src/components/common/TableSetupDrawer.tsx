@@ -33,12 +33,18 @@ import {
   getToolActionMeta,
   getWoodSwatchHex,
   ORIGIN_CODES,
+  ToolActionMeta,
 } from "../../geometry/tableCustomItems3D";
+import {
+  applyTableSetupPreset,
+  TABLE_SETUP_PRESETS,
+} from "../../geometry/tablePresets";
 
 interface TableSetupDrawerProps {
   tableSetup: TableSetupConfig;
   isLightStage: boolean;
   isWarmMineral: boolean;
+  activeToolActions?: Set<ToolActionMeta["action"]>;
   onChange: (next: TableSetupConfig) => void;
   onTriggerToolAction?: (kind: TableToolKind) => void;
   onOpenBatchExport?: () => void;
@@ -90,6 +96,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
   isLightStage,
   isWarmMineral,
   onChange,
+  activeToolActions,
   onTriggerToolAction,
   onOpenBatchExport,
   onClose,
@@ -994,8 +1001,29 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
 
         {tab === "tools" && (
           <>
+            <div className="space-y-1">
+              <div className={`text-[8px] uppercase font-bold ${muted}`}>Toolset Array Mode</div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  onClick={() => onChange({ ...tableSetup, toolLayoutMode: "bench" })}
+                  className={`py-1 rounded border text-[8.5px] font-bold uppercase ${
+                    tableSetup.toolLayoutMode !== "pegboard" ? chipOn : chipOff
+                  }`}
+                >
+                  Free Bench
+                </button>
+                <button
+                  onClick={() => onChange({ ...tableSetup, toolLayoutMode: "pegboard" })}
+                  className={`py-1 rounded border text-[8.5px] font-bold uppercase ${
+                    tableSetup.toolLayoutMode === "pegboard" ? chipOn : chipOff
+                  }`}
+                >
+                  Pegboard Array
+                </button>
+              </div>
+            </div>
             <div className={`text-[8px] leading-snug ${muted}`}>
-              Click any tool directly on the 3D table—or launch it here—to deploy its workspace.
+              Click any tool directly on the 3D table—even in Pull or Pinch mode—to switch menus or click again to deselect.
             </div>
             <div className="flex flex-wrap gap-1">
               {TOOL_KINDS.map((tk) => (
@@ -1011,17 +1039,26 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
 
             {tableSetup.tools.map((t) => {
               const meta = getToolActionMeta(t.kind);
+              const isToolActive = Boolean(activeToolActions?.has(meta.action));
               return (
                 <div
                   key={t.id}
-                  className={`p-2.5 rounded-xl space-y-1.5 ${
-                    isLightStage ? "bg-slate-900/[0.025]" : "bg-white/[0.04]"
+                  className={`p-2.5 rounded-xl space-y-1.5 transition-colors ${
+                    isToolActive
+                      ? isLightStage
+                        ? "bg-sky-600/10 ring-1 ring-sky-600/35"
+                        : "bg-cyan-400/15 ring-1 ring-cyan-400/40"
+                      : isLightStage
+                        ? "bg-slate-900/[0.025]"
+                        : "bg-white/[0.04]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <button
                       onClick={() => onTriggerToolAction?.(t.kind)}
-                      className="font-bold truncate text-left hover:underline underline-offset-2"
+                      className={`font-bold truncate text-left hover:underline underline-offset-2 ${
+                        isToolActive ? (isLightStage ? "text-sky-700" : "text-cyan-300") : ""
+                      }`}
                       title={meta.hint}
                     >
                       {t.name}
@@ -1086,6 +1123,34 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
 
         {tab === "deck" && (
           <div className="space-y-2.5">
+            <div className="space-y-1">
+              <div className={`text-[8px] uppercase font-bold ${muted}`}>Workshop Table Presets</div>
+              <div className="grid grid-cols-1 gap-1">
+                {TABLE_SETUP_PRESETS.map((preset) => {
+                  const isActive = tableSetup.tablePresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      onClick={() => onChange(applyTableSetupPreset(tableSetup, preset))}
+                      className={`w-full px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                        isActive ? chipOn : chipOff
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[8.5px] font-bold uppercase">
+                        <span>{preset.label}</span>
+                        <span className="text-[7px] opacity-75">
+                          {preset.toolLayoutMode === "pegboard" ? "Pegboard" : "Bench"} · {Math.round(preset.lampConfig.colorTempK / 100) / 10}K
+                        </span>
+                      </div>
+                      <div className={`text-[7px] mt-0.5 ${isActive ? "opacity-80" : muted}`}>
+                        {preset.summary}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="space-y-1">
               <div className={`text-[8px] uppercase font-bold ${muted}`}>Cockpit Table Deck</div>
               <div className="grid grid-cols-3 gap-1">

@@ -182,7 +182,15 @@ interface DesignStoreState {
   setDesign: (design: DesignState) => void;
   loadPreset: (presetId: string) => void;
   updateParameter: (key: keyof DesignParameters, value: any) => void;
-  updateParametersBatch: (newParams: Partial<DesignParameters>) => void;
+  updateParametersBatch: (
+    newParams: Partial<DesignParameters>,
+    meta?: {
+      action?: string;
+      description?: string;
+      category?: HistoryCategory;
+      coalesceKey?: string;
+    }
+  ) => void;
   updateControlPoint: (
     pointId: string,
     newX: number,
@@ -1033,7 +1041,15 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
       saveDraftToDb(nextDesign);
     },
 
-    updateParametersBatch: (newParams: Partial<DesignParameters>) => {
+    updateParametersBatch: (
+      newParams: Partial<DesignParameters>,
+      meta?: {
+        action?: string;
+        description?: string;
+        category?: HistoryCategory;
+        coalesceKey?: string;
+      }
+    ) => {
       const { design, undoStack } = get();
       const updatedParams = { ...design.parameters, ...newParams };
       const { topGeometry, frontGeometry } = generateParametricUtensilGeometry(updatedParams);
@@ -1057,14 +1073,15 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
 
       set({
         design: nextDesign,
-        undoStack: [JSON.parse(JSON.stringify(design)), ...undoStack.slice(0, 20)],
+        undoStack: [JSON.parse(JSON.stringify(design)), ...undoStack.slice(0, 30)],
         redoStack: [],
       });
       get().recordActionNode(
         nextDesign,
-        "Batch Parameters",
-        `Updated ${Object.keys(newParams).length} parameters`,
-        newParams.surfacePattern ? "pattern" : "vector"
+        meta?.action ?? "Batch Parameters",
+        meta?.description ?? `Updated ${Object.keys(newParams).length} parameters`,
+        meta?.category ?? (newParams.surfacePattern ? "pattern" : "vector"),
+        meta?.coalesceKey
       );
       saveDraftToDb(nextDesign);
     },
@@ -1644,39 +1661,57 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
     },
 
     undo: () => {
-      const { design, undoStack, redoStack, historyEntries } = get();
+      const { design, undoStack, redoStack, historyEntries, activeHistoryNodeId } = get();
       if (undoStack.length === 0) return;
 
       const previous = undoStack[0];
       const newUndo = undoStack.slice(1);
       const newRedo = [design, ...redoStack];
 
-      const histIndex = historyEntries.findIndex((h) => h.design.updatedAt === previous.updatedAt || h.design.id === previous.id);
+      const exactIdx = historyEntries.findIndex(
+        (h) => h.design.updatedAt === previous.updatedAt && h.design.name === previous.name
+      );
+      const histIndex =
+        exactIdx >= 0
+          ? exactIdx
+          : historyEntries.findIndex((h) => h.design.id === previous.id);
+      const nextActiveId =
+        histIndex >= 0 ? historyEntries[histIndex].id : activeHistoryNodeId;
 
       set({
         design: previous,
         undoStack: newUndo,
         redoStack: newRedo,
         historyIndex: histIndex >= 0 ? histIndex : 0,
+        activeHistoryNodeId: nextActiveId,
       });
       saveDraftToDb(previous);
     },
 
     redo: () => {
-      const { design, undoStack, redoStack, historyEntries } = get();
+      const { design, undoStack, redoStack, historyEntries, activeHistoryNodeId } = get();
       if (redoStack.length === 0) return;
 
       const next = redoStack[0];
       const newRedo = redoStack.slice(1);
       const newUndo = [design, ...undoStack];
 
-      const histIndex = historyEntries.findIndex((h) => h.design.updatedAt === next.updatedAt || h.design.id === next.id);
+      const exactIdx = historyEntries.findIndex(
+        (h) => h.design.updatedAt === next.updatedAt && h.design.name === next.name
+      );
+      const histIndex =
+        exactIdx >= 0
+          ? exactIdx
+          : historyEntries.findIndex((h) => h.design.id === next.id);
+      const nextActiveId =
+        histIndex >= 0 ? historyEntries[histIndex].id : activeHistoryNodeId;
 
       set({
         design: next,
         undoStack: newUndo,
         redoStack: newRedo,
         historyIndex: histIndex >= 0 ? histIndex : 0,
+        activeHistoryNodeId: nextActiveId,
       });
       saveDraftToDb(next);
     },

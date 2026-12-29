@@ -289,6 +289,7 @@ export interface DesignParameters {
   hasHangingHole?: boolean; // Perforation at the end of the stick
   hangingHoleDiameter?: number; // mm (e.g. 10 - 16 mm)
   hangingHoleOffset?: number; // mm from handle butt end (e.g. 18 - 30 mm)
+  hangingHole?: HangingHoleConfig;
   hangingLanyard?: "none" | "leather_lace" | "cotton_cord" | "hemp_twine";
   hangingLaceColor?: string; // Custom hex color for the lanyard lace (e.g. cognac #8B4513, crimson #991B1B)
   leadingBevelAngleDeg?: number; // Wedge lead angle for peeling bread
@@ -308,6 +309,67 @@ export interface DesignParameters {
   woodSpecies?: string;
   grainOrientation?: string;
   wallThickness?: number;
+}
+
+export type HangingHoleShape = "round" | "teardrop" | "stadium_slot";
+export type HangingHoleEdgeProfile = "square" | "fillet" | "chamfer" | "both";
+export type HangingHolePocketStyle =
+  | "helical_bore"
+  | "concentric_spiral"
+  | "adaptive_trochoidal"
+  | "plunge_step";
+
+export interface HangingHoleConfig {
+  enabled: boolean;
+  shape: HangingHoleShape;
+  diameterMm: number; // 4..26 mm
+  slotLengthMm: number; // 6..38 mm (used for stadium_slot)
+  offsetFromTipMm: number; // 10..48 mm
+  lateralOffsetMm: number; // -8..8 mm
+  edgeProfile: HangingHoleEdgeProfile;
+  filletRadiusMm: number; // 0.3..4.0 mm
+  chamferDepthMm: number; // 0.3..4.0 mm
+  chamferAngleDeg: number; // 30..60 deg (45 deg standard)
+  pocketStyle: HangingHolePocketStyle;
+  stepdownMm: number; // 0.5..4.0 mm
+  finishSpringPass: boolean;
+  showPocketPreview: boolean;
+}
+
+export type StudioLampPresetId =
+  | "hero_left"
+  | "overhead_task"
+  | "raking_grain"
+  | "far_ambient"
+  | "front_inspect"
+  | "custom";
+
+export interface StudioLampConfig {
+  presetId?: StudioLampPresetId;
+  baseAzimuthDeg: number; // -180..180 deg around workbench center
+  baseRadiusMm: number; // 145..295 mm
+  lowerArmLenMm: number; // 70..190 mm
+  lowerArmPitchDeg: number; // 24..88 deg above horizontal
+  upperArmLenMm: number; // 55..200 mm
+  upperArmPitchDeg: number; // -45..68 deg relative to horizontal
+  aimTargetX: number; // -120..120 mm
+  aimTargetZ: number; // -85..85 mm
+  autoAimSpoon: boolean;
+  colorTempK: number; // 2400..6500 K
+  dimmerPct: number; // 0..200 %
+  beamFocusPct: number; // 0 (wide flood) .. 100 (tight spot)
+  showBeamCone: boolean;
+  beamConeOpacity: number; // 0..1.6
+  relicBouncePct: number; // 0..200 %
+  tablePoolPct?: number; // legacy (fake halo disabled by default)
+  lightingRigMode?: "balanced" | "softbox" | "raking" | "dramatic";
+  overheadSoftboxPct?: number; // 0..200 % real RectAreaLight overhead panel
+  sideStripPct?: number; // 0..200 % elongated rim RectAreaLight strip
+  envIblPct?: number; // 0..150 % RoomEnvironment IBL intensity
+  ambientPct?: number; // 0..200 % hemisphere ambient light
+  keyLightPct?: number; // 0..200 % studio key directional light
+  fillLightPct?: number; // 0..200 % cool sky fill light
+  rimLightPct?: number; // 0..200 % edge separation rim light
 }
 
 export type TableClampStyle = "corner_l" | "low_profile" | "vacuum" | "none";
@@ -394,12 +456,15 @@ export interface CustomTableTool {
 
 export interface TableSetupConfig {
   deckTheme: TableDeckTheme;
+  tablePresetId?: string;
   showCockpitGrid: boolean;
   showTelemetryHud: boolean;
   showCrossSectionHud: boolean;
   shadeInactiveStocks?: boolean;
   snapToGrid?: boolean;
   lockStocksAndClamps?: boolean;
+  toolLayoutMode?: "bench" | "pegboard";
+  lampConfig?: StudioLampConfig;
   cockpitPreset?: CockpitFocusPreset;
   crossSectionT: number; // 0..1 longitudinal section plane
   safetyChecklist?: SafetyChecklistState;

@@ -511,6 +511,7 @@ export function buildParametricSpoon3D(
       let pz = -lateralCoord; // Invert Z so +Y of 2D top view aligns with top of screen in 3D top view
 
       if (
+        !params.hangingHole?.enabled &&
         hasHangingHole &&
         slice.x >= maxX - hangingHoleOffset - hangingHoleDiameter &&
         slice.x <= maxX - hangingHoleOffset + hangingHoleDiameter

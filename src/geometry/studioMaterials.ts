@@ -78,15 +78,15 @@ export interface ProceduralWoodTextures {
 }
 
 /**
- * Generates crisp, organic hardwood albedo, bump, and roughness maps
- * procedurally on HTML5 Canvas (zero external asset requests).
+ * Generates crisp 1024×512 organic hardwood albedo, bump, and roughness maps
+ * with cathedral rings, medullary rays, and deep pore vessels synced across all PBR channels.
  */
 export function createProceduralWoodTextures(
   finish: WoodFinish = "wood_walnut"
 ): ProceduralWoodTextures {
   const spec = WOOD_TONES[finish] || WOOD_TONES.wood_walnut;
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
 
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = w;
@@ -114,38 +114,42 @@ export function createProceduralWoodTextures(
   bCtx.fillStyle = "rgb(128,128,128)";
   bCtx.fillRect(0, 0, w, h);
 
-  // Flowing longitudinal grain rings along U (spoon length axis)
+  // Flowing cathedral grain rings + silky fiber variation along U (spoon/billet length axis)
   for (let y = 0; y < h; y += 2) {
     const ny = y / h;
     for (let x = 0; x < w; x += 4) {
       const nx = x / w;
+      const cathedral =
+        Math.sin(nx * Math.PI * 2 * 1.15 + Math.cos(ny * Math.PI * 2) * 0.85) * 0.16;
       const warp =
-        Math.sin(nx * Math.PI * 2 * 1.6 + ny * 4.5) * 0.14 +
-        Math.sin(nx * Math.PI * 2 * 3.4 - ny * 9.0) * 0.05;
-      const ring = Math.sin((ny * 18 + warp * 9.5) * Math.PI);
-      const fiber = Math.sin(nx * 90 + ny * 210) * 0.12;
-      const val = Math.max(0, Math.min(1, ring * 0.5 + 0.5 + fiber));
+        cathedral +
+        Math.sin(nx * Math.PI * 2 * 2.1 + ny * 5.2) * 0.11 +
+        Math.sin(nx * Math.PI * 2 * 4.2 - ny * 11.0) * 0.04;
+      const ringRaw = Math.sin((ny * 22 + warp * 10.5) * Math.PI);
+      const sharpRing = Math.sign(ringRaw) * Math.pow(Math.abs(ringRaw), 0.72);
+      const fiber = Math.sin(nx * 140 + ny * 320) * 0.08 + Math.sin(ny * 480 + nx * 18) * 0.05;
+      const val = Math.max(0, Math.min(1, sharpRing * 0.45 + 0.5 + fiber));
 
-      if (val < 0.42) {
+      if (val < 0.44) {
         cCtx.fillStyle = spec.grainDark;
-        cCtx.globalAlpha = (0.42 - val) * 1.1;
+        cCtx.globalAlpha = Math.min(0.9, (0.44 - val) * 1.25);
         cCtx.fillRect(x, y, 4, 2);
-      } else if (val > 0.68) {
+      } else if (val > 0.64) {
         cCtx.fillStyle = spec.grainWarm;
-        cCtx.globalAlpha = (val - 0.68) * 0.95;
+        cCtx.globalAlpha = Math.min(0.85, (val - 0.64) * 1.05);
         cCtx.fillRect(x, y, 4, 2);
       }
 
-      const bumpByte = Math.round(92 + val * 84);
+      const bumpByte = Math.round(78 + val * 102);
       bCtx.fillStyle = `rgb(${bumpByte},${bumpByte},${bumpByte})`;
-      bCtx.globalAlpha = 0.65;
+      bCtx.globalAlpha = 0.72;
       bCtx.fillRect(x, y, 4, 2);
 
       const roughByte = Math.round(
         (spec.roughMin + (1 - val) * (spec.roughMax - spec.roughMin)) * 255
       );
       rCtx.fillStyle = `rgb(${roughByte},${roughByte},${roughByte})`;
-      rCtx.globalAlpha = 0.7;
+      rCtx.globalAlpha = 0.78;
       rCtx.fillRect(x, y, 4, 2);
     }
   }
@@ -153,30 +157,56 @@ export function createProceduralWoodTextures(
   bCtx.globalAlpha = 1;
   rCtx.globalAlpha = 1;
 
-  // Fine pore streaks for tactile realism
-  cCtx.fillStyle = spec.grainDark;
-  for (let i = 0; i < 420; i++) {
-    const px = ((i * 137) % w);
-    const py = ((i * 73) % h);
-    const plen = 8 + ((i * 19) % 28);
-    cCtx.globalAlpha = 0.12 + ((i % 5) * 0.03);
-    cCtx.fillRect(px, py, plen, 1);
+  // Subtle medullary ray flecks for genuine quartersawn figure
+  cCtx.fillStyle = spec.grainWarm;
+  rCtx.fillStyle = `rgb(${Math.round(spec.roughMin * 220)},${Math.round(spec.roughMin * 220)},${Math.round(spec.roughMin * 220)})`;
+  for (let i = 0; i < 160; i++) {
+    const rx = (i * 227) % w;
+    const ry = (i * 109) % h;
+    const rw = 10 + ((i * 23) % 26);
+    cCtx.globalAlpha = 0.08 + (i % 4) * 0.025;
+    cCtx.fillRect(rx, ry, rw, 2);
+    rCtx.globalAlpha = 0.22;
+    rCtx.fillRect(rx, ry, rw, 2);
   }
   cCtx.globalAlpha = 1;
+  rCtx.globalAlpha = 1;
+
+  // Fine pore vessels written into albedo, bump (recessed), AND roughness (matte inside pore)
+  cCtx.fillStyle = spec.grainDark;
+  bCtx.fillStyle = "rgb(42,42,42)";
+  rCtx.fillStyle = "rgb(218,218,218)";
+  for (let i = 0; i < 920; i++) {
+    const px = (i * 193 + (i % 7) * 19) % w;
+    const py = (i * 97 + (i % 13) * 11) % h;
+    const plen = 8 + ((i * 31) % 42);
+    const alpha = 0.14 + (i % 5) * 0.035;
+    cCtx.globalAlpha = alpha;
+    cCtx.fillRect(px, py, plen, 1.2);
+    bCtx.globalAlpha = alpha * 1.4;
+    bCtx.fillRect(px, py, plen, 1.2);
+    rCtx.globalAlpha = alpha * 1.2;
+    rCtx.fillRect(px, py, plen, 1.2);
+  }
+  cCtx.globalAlpha = 1;
+  bCtx.globalAlpha = 1;
+  rCtx.globalAlpha = 1;
 
   const map = new THREE.CanvasTexture(colorCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 4;
+  map.anisotropy = 8;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 8;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = 8;
 
   return {
     map,
@@ -189,6 +219,225 @@ export function createProceduralWoodTextures(
       roughnessMap.dispose();
     },
   };
+}
+
+export interface ProceduralSurfaceSet {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+/**
+ * Generates crisp linear brushed stainless steel or anodized aluminum PBR maps.
+ */
+export function createBrushedMetalTextures(
+  baseHex = "#cbd5e1",
+  roughMin = 0.18,
+  roughMax = 0.36
+): ProceduralSurfaceSet {
+  const size = 512;
+  const cCanvas = document.createElement("canvas");
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const cCtx = cCanvas.getContext("2d")!;
+
+  const bCanvas = document.createElement("canvas");
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext("2d")!;
+
+  const rCanvas = document.createElement("canvas");
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext("2d")!;
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = "rgb(128,128,128)";
+  bCtx.fillRect(0, 0, size, size);
+  const midR = Math.round(((roughMin + roughMax) * 0.5) * 255);
+  rCtx.fillStyle = `rgb(${midR},${midR},${midR})`;
+  rCtx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    const v = Math.sin(y * 1.9) * 0.3 + Math.sin(y * 0.43) * 0.25 + ((y * 73) % 19) / 19 - 0.5;
+    const toneAlpha = Math.abs(v) * 0.14;
+    cCtx.fillStyle = v > 0 ? "rgba(255,255,255,1)" : "rgba(15,23,42,1)";
+    cCtx.globalAlpha = toneAlpha;
+    cCtx.fillRect(0, y, size, 1);
+
+    const bByte = Math.max(40, Math.min(220, Math.round(128 + v * 65)));
+    bCtx.fillStyle = `rgb(${bByte},${bByte},${bByte})`;
+    bCtx.globalAlpha = 0.72;
+    bCtx.fillRect(0, y, size, 1);
+
+    const rNorm = roughMin + (0.5 - v * 0.45) * (roughMax - roughMin);
+    const rByte = Math.max(20, Math.min(240, Math.round(rNorm * 255)));
+    rCtx.fillStyle = `rgb(${rByte},${rByte},${rByte})`;
+    rCtx.globalAlpha = 0.75;
+    rCtx.fillRect(0, y, size, 1);
+  }
+  cCtx.globalAlpha = 1;
+  bCtx.globalAlpha = 1;
+  rCtx.globalAlpha = 1;
+
+  // Fine horizontal hairline micro-scratches
+  for (let i = 0; i < 420; i++) {
+    const sx = (i * 197) % size;
+    const sy = (i * 89) % size;
+    const len = 48 + ((i * 53) % 180);
+    cCtx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
+    cCtx.fillRect(sx, sy, len, 1);
+  }
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = 8;
+
+  return {
+    map,
+    bumpMap,
+    roughnessMap,
+    dispose: () => {
+      map.dispose();
+      bumpMap.dispose();
+      roughnessMap.dispose();
+    },
+  };
+}
+
+/**
+ * Generates a diamond-knurled bump & roughness texture for machined brass thumbnuts,
+ * ferrules, caliper rollers, and dowel-jig bushings.
+ */
+export function createKnurledBrassTextures(baseHex = "#d4a46a"): ProceduralSurfaceSet {
+  const size = 256;
+  const cCanvas = document.createElement("canvas");
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const cCtx = cCanvas.getContext("2d")!;
+
+  const bCanvas = document.createElement("canvas");
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext("2d")!;
+
+  const rCanvas = document.createElement("canvas");
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext("2d")!;
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = "rgb(110,110,110)";
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = "rgb(78,78,78)";
+  rCtx.fillRect(0, 0, size, size);
+
+  const step = 12;
+  cCtx.strokeStyle = "rgba(62, 38, 12, 0.24)";
+  bCtx.strokeStyle = "rgb(215, 215, 215)";
+  rCtx.strokeStyle = "rgb(138, 138, 138)";
+  cCtx.lineWidth = 2.0;
+  bCtx.lineWidth = 2.4;
+  rCtx.lineWidth = 2.0;
+
+  for (let i = -size; i < size * 2; i += step) {
+    cCtx.beginPath(); cCtx.moveTo(i, 0); cCtx.lineTo(i + size, size); cCtx.stroke();
+    cCtx.beginPath(); cCtx.moveTo(i, size); cCtx.lineTo(i + size, 0); cCtx.stroke();
+    bCtx.beginPath(); bCtx.moveTo(i, 0); bCtx.lineTo(i + size, size); bCtx.stroke();
+    bCtx.beginPath(); bCtx.moveTo(i, size); bCtx.lineTo(i + size, 0); bCtx.stroke();
+    rCtx.beginPath(); rCtx.moveTo(i, 0); rCtx.lineTo(i + size, size); rCtx.stroke();
+    rCtx.beginPath(); rCtx.moveTo(i, size); rCtx.lineTo(i + size, 0); rCtx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 1);
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 1);
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(2, 1);
+
+  return {
+    map,
+    bumpMap,
+    roughnessMap,
+    dispose: () => {
+      map.dispose();
+      bumpMap.dispose();
+      roughnessMap.dispose();
+    },
+  };
+}
+
+/**
+ * Generates a laser-etched metric ruler tick texture for stainless caliper beams & squares.
+ */
+export function createMetricScaleTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#d1dae4";
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine brushed base streaks
+  for (let y = 0; y < h; y += 2) {
+    ctx.fillStyle = y % 4 === 0 ? "rgba(255,255,255,0.2)" : "rgba(15,23,42,0.04)";
+    ctx.fillRect(0, y, w, 1);
+  }
+
+  ctx.strokeStyle = "rgba(20, 26, 36, 0.85)";
+  ctx.fillStyle = "rgba(20, 26, 36, 0.88)";
+  ctx.font = "bold 11px monospace";
+  ctx.textAlign = "center";
+
+  const mmCount = 100;
+  for (let i = 0; i <= mmCount; i++) {
+    const x = 12 + (i / mmCount) * (w - 24);
+    const isCm = i % 10 === 0;
+    const isHalf = i % 5 === 0 && !isCm;
+    const tickH = isCm ? 22 : isHalf ? 14 : 8;
+    ctx.lineWidth = isCm ? 1.5 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x, h);
+    ctx.lineTo(x, h - tickH);
+    ctx.stroke();
+    if (isCm && i > 0 && i < mmCount) {
+      ctx.fillText(String(i / 10), x, h - 26);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
 }
 
 /**
@@ -443,5 +692,126 @@ export function createSoftLightShadowTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/**
+ * Generates seamless 512×512 perforated workshop pegboard PBR maps (albedo, bump, roughness)
+ * with chamfered evenly-spaced mounting holes for the toolset array table.
+ */
+export function createPegboardTextures(
+  boardHex = "#d8c3a5",
+  holeHex = "#2d241c",
+  roughBase = 0.84
+): ProceduralSurfaceSet {
+  const size = 512;
+  const cells = 16; // 16×16 crisp peg holes per tile
+  const step = size / cells;
+  const holeR = step * 0.16;
+
+  const cCanvas = document.createElement("canvas");
+  cCanvas.width = size;
+  cCanvas.height = size;
+  const cCtx = cCanvas.getContext("2d")!;
+
+  const bCanvas = document.createElement("canvas");
+  bCanvas.width = size;
+  bCanvas.height = size;
+  const bCtx = bCanvas.getContext("2d")!;
+
+  const rCanvas = document.createElement("canvas");
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext("2d")!;
+
+  // Base wood/slate board tone
+  cCtx.fillStyle = boardHex;
+  cCtx.fillRect(0, 0, size, size);
+
+  // Subtle fiber/grain lines
+  for (let y = 0; y < size; y += 2) {
+    const tone = Math.sin(y * 0.28) * 0.5 + 0.5;
+    cCtx.fillStyle = tone > 0.5 ? "rgba(255,255,255,0.035)" : "rgba(20,16,12,0.04)";
+    cCtx.fillRect(0, y, size, 1.5);
+  }
+
+  bCtx.fillStyle = "rgb(196,196,196)";
+  bCtx.fillRect(0, 0, size, size);
+
+  const baseRByte = Math.round(roughBase * 255);
+  rCtx.fillStyle = `rgb(${baseRByte},${baseRByte},${baseRByte})`;
+  rCtx.fillRect(0, 0, size, size);
+
+  // Chamfered peg hole array
+  for (let row = 0; row < cells; row++) {
+    const cy = (row + 0.5) * step;
+    for (let col = 0; col < cells; col++) {
+      const cx = (col + 0.5) * step;
+
+      // Subtle bevel ring around each hole
+      cCtx.fillStyle = "rgba(255,255,255,0.16)";
+      cCtx.beginPath();
+      cCtx.arc(cx, cy + 0.8, holeR * 1.38, 0, Math.PI * 2);
+      cCtx.fill();
+
+      // Recessed hole interior
+      cCtx.fillStyle = holeHex;
+      cCtx.beginPath();
+      cCtx.arc(cx, cy, holeR, 0, Math.PI * 2);
+      cCtx.fill();
+
+      // Deep inner rim shadow
+      cCtx.strokeStyle = "rgba(0,0,0,0.45)";
+      cCtx.lineWidth = 1.2;
+      cCtx.beginPath();
+      cCtx.arc(cx, cy, holeR * 0.92, Math.PI * 0.9, Math.PI * 2.1);
+      cCtx.stroke();
+
+      // Bump recess
+      const bGrad = bCtx.createRadialGradient(cx, cy, holeR * 0.25, cx, cy, holeR * 1.4);
+      bGrad.addColorStop(0, "rgb(18,18,18)");
+      bGrad.addColorStop(0.68, "rgb(48,48,48)");
+      bGrad.addColorStop(1, "rgb(196,196,196)");
+      bCtx.fillStyle = bGrad;
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, holeR * 1.45, 0, Math.PI * 2);
+      bCtx.fill();
+
+      // Rougher matte interior inside hole
+      rCtx.fillStyle = "rgb(245,245,245)";
+      rCtx.beginPath();
+      rCtx.arc(cx, cy, holeR * 1.05, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+  }
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3.2, 1.0);
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3.2, 1.0);
+  bumpMap.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(3.2, 1.0);
+  roughnessMap.anisotropy = 8;
+
+  return {
+    map,
+    bumpMap,
+    roughnessMap,
+    dispose: () => {
+      map.dispose();
+      bumpMap.dispose();
+      roughnessMap.dispose();
+    },
+  };
 }
 

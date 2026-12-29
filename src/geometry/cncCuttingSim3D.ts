@@ -76,6 +76,8 @@ const PASS_CODE: Record<GcodePassType, number> = {
   semi: 2,
   finish: 3,
   cutout: 4,
+  hole: 5,
+  carve: 6,
 };
 
 const PASS_LABELS: Record<GcodePassType, string> = {
@@ -83,6 +85,8 @@ const PASS_LABELS: Record<GcodePassType, string> = {
   semi: "2 · Semi",
   finish: "3 · Finish",
   cutout: "4 · Cutout",
+  hole: "5 · Hole",
+  carve: "6 · Carve",
 };
 
 const MAX_CHIPS = 120;
@@ -608,6 +612,10 @@ function carveMoveSegment(
       ? baseR * 1.25
       : m.pass === "cutout"
       ? baseR * 1.05
+      : m.pass === "hole"
+      ? baseR * 0.92
+      : m.pass === "carve"
+      ? Math.max(0.8, baseR * 0.48)
       : baseR * 1.1;
 
   const passCode = PASS_CODE[m.pass];

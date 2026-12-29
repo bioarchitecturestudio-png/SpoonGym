@@ -42,6 +42,7 @@ import {
   CuttingStockStyle,
 } from "../../geometry/cncCuttingSim3D";
 import { GcodeColorMode } from "../../geometry/gcodePreview3D";
+import { WoodFeedSafetyReport } from "../../analysis/woodFeedSafety";
 
 interface GcodePreviewOverlayHUDProps {
   program: GcodeProgram;
@@ -104,6 +105,8 @@ interface GcodePreviewOverlayHUDProps {
   clampHitCount?: number;
   visibleStockCount?: number;
   onAutoAvoidClamps?: () => void;
+  woodFeedSafety?: WoodFeedSafetyReport;
+  onAutoTuneFeeds?: (recommendedRpm: number, recommendedFeedMmMin: number) => void;
   onExportBatch?: () => void;
   onRequestExport?: (proceed: () => void) => void;
   onClose: () => void;
@@ -114,6 +117,8 @@ const PASS_COLORS: Record<GcodePassType, string> = {
   semi: "#0284c7",
   finish: "#3b312d",
   cutout: "#059669",
+  hole: "#14b8a6",
+  carve: "#a855f7",
 };
 
 const QUALITY_COLORS: Record<GcodeQualityGrade, string> = {
@@ -182,6 +187,8 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
   clampHitCount = 0,
   visibleStockCount = 1,
   onAutoAvoidClamps,
+  woodFeedSafety,
+  onAutoTuneFeeds,
   onExportBatch,
   onRequestExport,
   onClose,
@@ -830,6 +837,8 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
                   dot: isLightStage ? (isWarmMineral ? "#3b312d" : "#0f172a") : "#f8fafc",
                 },
                 { key: "cutout", label: "Cut", dot: PASS_COLORS.cutout },
+                { key: "hole", label: "Hole", dot: PASS_COLORS.hole },
+                { key: "carve", label: "Carve", dot: PASS_COLORS.carve },
                 { key: "rapids", label: "G0", dot: "#b97a6c" },
                 { key: "spindle", label: "Head", dot: "#64748b" },
                 { key: "clamps", label: "Clamps", dot: "#d4a46a" },
@@ -897,6 +906,49 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 4b. Real-Time Wood Chip Load & Feed Rate Safety Strip */}
+      {woodFeedSafety && (
+        <div
+          className={`px-2.5 py-1 border-t flex items-center justify-between gap-2 text-[8.5px] font-mono tabular-nums ${hairline} ${
+            woodFeedSafety.status === "optimal"
+              ? isLightStage
+                ? "bg-emerald-50/75 text-emerald-950"
+                : "bg-emerald-950/35 text-emerald-200"
+              : woodFeedSafety.status === "overload" || woodFeedSafety.status === "burn_risk"
+              ? isLightStage
+                ? "bg-red-50/85 text-red-950"
+                : "bg-red-950/45 text-red-200"
+              : isLightStage
+              ? "bg-amber-50/85 text-amber-950"
+              : "bg-amber-950/45 text-amber-200"
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Gauge className="w-3 h-3 shrink-0" />
+            <span className="font-bold uppercase whitespace-nowrap shrink-0">
+              {woodFeedSafety.badgeLabel}
+            </span>
+            <span className="truncate opacity-85">
+              CL {woodFeedSafety.chipLoadMm.toFixed(3)} mm/t ({woodFeedSafety.minIdealMm.toFixed(3)}–{woodFeedSafety.maxIdealMm.toFixed(3)}) · {woodFeedSafety.surfaceSpeedMMin} m/min · {woodFeedSafety.woodName} ({woodFeedSafety.hardnessTier})
+            </span>
+          </div>
+          {woodFeedSafety.status !== "optimal" && onAutoTuneFeeds && (
+            <button
+              onClick={() =>
+                onAutoTuneFeeds(
+                  woodFeedSafety.recommendedRpm,
+                  woodFeedSafety.recommendedFeedMmMin
+                )
+              }
+              className="px-1.5 py-0.5 rounded border border-current/35 bg-current/10 hover:bg-current/20 text-[8px] font-bold uppercase whitespace-nowrap shrink-0"
+              title={`Auto-tune to ${woodFeedSafety.recommendedRpm} RPM / ${woodFeedSafety.recommendedFeedMmMin} mm/min for ${woodFeedSafety.woodName}`}
+            >
+              Auto-Tune {woodFeedSafety.recommendedFeedMmMin}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 4. Pre-flight Warnings Strip */}
       {(program.warnings.length > 0 || (clampHitCount > 0 && onAutoAvoidClamps)) && (
@@ -1025,7 +1077,7 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
         >
           <div className={`px-2.5 py-1 border-b flex flex-wrap items-center justify-between gap-2 ${hairline}`}>
             <div className="flex items-center gap-1">
-              {(["all", "rough", "semi", "finish", "cutout"] as const).map((f) => (
+              {(["all", "rough", "semi", "finish", "cutout", "hole", "carve"] as const).map((f) => (
                 <button
                   key={f}
                   onClick={() => setCodeFilter(f)}
