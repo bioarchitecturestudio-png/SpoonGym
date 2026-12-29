@@ -1,18 +1,23 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Box,
   Check,
   Copy,
+  Download,
   Eye,
   EyeOff,
   LayoutGrid,
+  Lock,
   Plus,
   SlidersHorizontal,
   Trash2,
+  Unlock,
+  Upload,
   Wrench,
   X,
 } from "lucide-react";
 import {
+  CustomCncToolItem,
   CustomStockItem,
   CustomTableTool,
   StockMachiningProfile,
@@ -22,6 +27,7 @@ import {
   TableToolKind,
   WorkOffsetOrigin,
 } from "../../types/design";
+import { DEFAULT_CUSTOM_CNC_TOOLS } from "../../analysis/cncMachiningCalculator";
 import {
   DEFAULT_STOCK_MACHINING,
   getToolActionMeta,
@@ -35,6 +41,7 @@ interface TableSetupDrawerProps {
   isWarmMineral: boolean;
   onChange: (next: TableSetupConfig) => void;
   onTriggerToolAction?: (kind: TableToolKind) => void;
+  onOpenBatchExport?: () => void;
   onClose: () => void;
 }
 
@@ -84,42 +91,47 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
   isWarmMineral,
   onChange,
   onTriggerToolAction,
+  onOpenBatchExport,
   onClose,
 }) => {
-  const [tab, setTab] = useState<"stocks" | "tools" | "deck">("stocks");
+  const [tab, setTab] = useState<"stocks" | "bits" | "tools" | "deck">("stocks");
   const [expandedCncStockId, setExpandedCncStockId] = useState<string | null>(null);
+  const [bitImportMsg, setBitImportMsg] = useState<string | null>(null);
+  const bitFileInputRef = useRef<HTMLInputElement | null>(null);
+  const customTools: CustomCncToolItem[] =
+    tableSetup.customTools && tableSetup.customTools.length > 0
+      ? tableSetup.customTools
+      : DEFAULT_CUSTOM_CNC_TOOLS;
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/96 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_14px_40px_rgba(59,49,45,0.16)]"
-      : "bg-white/96 border border-slate-900/14 text-slate-900 shadow-[0_14px_40px_rgba(15,23,42,0.14)]"
-    : "bg-[#060d18]/94 border border-cyan-400/28 text-slate-100 shadow-[0_16px_46px_rgba(0,0,0,0.6)]";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_32px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-slate-100 shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-cyan-400/18";
+  const hairline = "border-transparent";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
       : "text-slate-500"
-    : "text-cyan-200/65";
+    : "text-slate-300/75";
 
   const chipOn = isLightStage
     ? isWarmMineral
-      ? "bg-[#3b312d] text-[#faf7f4] border-[#3b312d]"
-      : "bg-slate-900 text-white border-slate-900"
-    : "bg-cyan-400/20 text-cyan-200 border-cyan-400/55";
+      ? "bg-[#3b312d] text-[#faf7f4] border-transparent"
+      : "bg-slate-900 text-white border-transparent"
+    : "bg-white/92 text-slate-950 border-transparent";
 
   const chipOff = isLightStage
-    ? "bg-white/75 border-slate-900/12 text-slate-600 hover:text-slate-950"
-    : "bg-white/[0.05] border-white/14 text-slate-300 hover:text-white";
+    ? isWarmMineral
+      ? "bg-[#3b312d]/[0.045] border-transparent text-[#5a4d47] hover:text-[#2d2522] hover:bg-[#3b312d]/[0.09]"
+      : "bg-slate-900/[0.04] border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.08]"
+    : "bg-white/[0.06] border-transparent text-slate-300 hover:text-white hover:bg-white/[0.12]";
 
   const inputCls = isLightStage
-    ? "bg-white border border-slate-900/15 text-slate-900 rounded px-1.5 py-0.5 text-[9px] tabular-nums"
-    : "bg-black/45 border border-cyan-400/25 text-white rounded px-1.5 py-0.5 text-[9px] tabular-nums";
+    ? "bg-white/90 border border-slate-900/8 text-slate-900 rounded px-1.5 py-0.5 text-[9px] tabular-nums"
+    : "bg-white/[0.07] border border-white/10 text-white rounded px-1.5 py-0.5 text-[9px] tabular-nums";
 
   const updateStock = (id: string, patch: Partial<CustomStockItem>) => {
     onChange({
@@ -161,6 +173,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
     const gapX = 36;
     const maxCols = 2;
     const arranged = tableSetup.stocks.map((s, idx) => {
+      if (s.locked || tableSetup.lockStocksAndClamps) return s;
       const col = idx % maxCols;
       const row = Math.floor(idx / maxCols);
       return {
@@ -261,30 +274,144 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
     });
   };
 
+  const updateCustomTools = (next: CustomCncToolItem[]) => {
+    onChange({ ...tableSetup, customTools: next });
+  };
+
+  const addCustomBit = () => {
+    const bit: CustomCncToolItem = {
+      id: `bit_${Date.now()}`,
+      name: `Custom Bit ${customTools.length + 1}`,
+      toolType: "ball_nose",
+      toolDiameterMm: 3.175,
+      shankDiameterMm: 6.35,
+      fluteLengthMm: 16,
+      stickoutMm: 24,
+      flutes: 2,
+      recommendedRpm: 16000,
+      recommendedFeedMmMin: 1800,
+    };
+    updateCustomTools([...customTools, bit]);
+  };
+
+  const updateCustomBit = (id: string, patch: Partial<CustomCncToolItem>) => {
+    updateCustomTools(
+      customTools.map((b) => (b.id === id ? { ...b, ...patch } : b))
+    );
+  };
+
+  const removeCustomBit = (id: string) => {
+    if (customTools.length <= 1) return;
+    updateCustomTools(customTools.filter((b) => b.id !== id));
+  };
+
+  const assignBitToActiveStock = (bit: CustomCncToolItem) => {
+    onChange({
+      ...tableSetup,
+      stocks: tableSetup.stocks.map((s) =>
+        s.isActive
+          ? {
+              ...s,
+              machining: {
+                ...(s.machining ?? DEFAULT_STOCK_MACHINING),
+                customToolId: bit.id,
+                toolType: bit.toolType,
+                toolDiameterMm: bit.toolDiameterMm,
+                flutes: bit.flutes,
+                stickoutMm: bit.stickoutMm,
+                fluteLengthMm: bit.fluteLengthMm,
+                ...(bit.recommendedRpm ? { rpm: bit.recommendedRpm } : {}),
+                ...(bit.recommendedFeedMmMin ? { feedMmMin: bit.recommendedFeedMmMin } : {}),
+              },
+            }
+          : s
+      ),
+    });
+    setBitImportMsg(`Assigned ${bit.name} to active stock.`);
+    setTimeout(() => setBitImportMsg(null), 2000);
+  };
+
+  const handleExportBitsJson = () => {
+    const blob = new Blob([JSON.stringify(customTools, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "spoongym_tool_library.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleImportBitsJson = async (file: File) => {
+    try {
+      if (file.size > 256 * 1024) throw new Error("File too large (max 256 KB).");
+      const parsed = JSON.parse(await file.text());
+      if (!Array.isArray(parsed)) throw new Error("Expected JSON array of tools.");
+      const validTypes = new Set([
+        "ball_nose",
+        "tapered_ball",
+        "upcut_spiral",
+        "downcut_spiral",
+        "compression",
+        "v_bit",
+      ]);
+      const sanitized: CustomCncToolItem[] = parsed
+        .slice(0, 64)
+        .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
+        .map((row, i) => ({
+          id: `imp_${Date.now()}_${i}`,
+          name: String(row.name ?? `Bit ${i + 1}`).slice(0, 32),
+          toolType: validTypes.has(String(row.toolType))
+            ? (row.toolType as CustomCncToolItem["toolType"])
+            : "ball_nose",
+          toolDiameterMm: Math.max(0.5, Math.min(25.4, Number(row.toolDiameterMm) || 6.35)),
+          shankDiameterMm: Math.max(3, Math.min(25.4, Number(row.shankDiameterMm) || 6.35)),
+          fluteLengthMm: Math.max(4, Math.min(80, Number(row.fluteLengthMm) || 18)),
+          stickoutMm: Math.max(8, Math.min(80, Number(row.stickoutMm) || 24)),
+          flutes: Math.max(1, Math.min(4, Math.round(Number(row.flutes) || 2))),
+          recommendedRpm: row.recommendedRpm ? Math.max(3000, Math.min(30000, Number(row.recommendedRpm))) : undefined,
+          recommendedFeedMmMin: row.recommendedFeedMmMin
+            ? Math.max(100, Math.min(12000, Number(row.recommendedFeedMmMin)))
+            : undefined,
+        }));
+      if (sanitized.length === 0) throw new Error("No valid bits found.");
+      updateCustomTools(sanitized);
+      setBitImportMsg(`Imported ${sanitized.length} custom bits.`);
+      setTimeout(() => setBitImportMsg(null), 2400);
+    } catch (err) {
+      setBitImportMsg(err instanceof Error ? err.message : "Invalid tool JSON.");
+      setTimeout(() => setBitImportMsg(null), 3000);
+    }
+  };
+
   return (
     <aside
       aria-label="Table Bay Stocks and Toolset Manager"
       className={`fixed right-3 top-[56px] z-30 w-[346px] max-w-[calc(100vw-1.5rem)] max-h-[68vh] min-h-[220px] flex flex-col rounded-xl font-mono overflow-hidden ${panelCls}`}
     >
       {/* Header */}
-      <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${hairline}`}>
+      <div className="px-3.5 pt-3 pb-1.5 flex items-center justify-between gap-2 shrink-0">
         <span className="text-[10px] font-bold uppercase tracking-[0.14em]">
-          Table Bay · Origin Array
+          Spoon Table Lab
         </span>
         <button
           onClick={onClose}
-          className={`p-0.5 rounded transition-colors ${isLightStage ? "hover:bg-black/8" : "hover:bg-white/12"}`}
+          className={`p-1 rounded-lg transition-colors ${isLightStage ? "hover:bg-black/[0.06]" : "hover:bg-white/12"}`}
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className={`px-2.5 py-1.5 border-b flex gap-1 shrink-0 ${hairline}`}>
+      <div className="px-3 pb-2 flex gap-1 shrink-0">
         {(
           [
-            { id: "stocks", label: `Stocks (${tableSetup.stocks.length})`, icon: Box },
-            { id: "tools", label: `Tools (${tableSetup.tools.length})`, icon: Wrench },
+            { id: "stocks", label: `Stock`, icon: Box },
+            { id: "bits", label: `Bits (${customTools.length})`, icon: Wrench },
+            { id: "tools", label: `Tools`, icon: LayoutGrid },
             { id: "deck", label: "Deck", icon: SlidersHorizontal },
           ] as const
         ).map((t) => {
@@ -293,11 +420,11 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`flex-1 py-1 rounded border text-[8.5px] font-bold uppercase flex items-center justify-center gap-1 transition-colors ${
+              className={`flex-1 py-1 rounded border text-[8px] font-bold uppercase flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                 tab === t.id ? chipOn : chipOff
               }`}
             >
-              <Icon className="w-2.5 h-2.5" />
+              <Icon className="w-2.5 h-2.5 shrink-0" />
               {t.label}
             </button>
           );
@@ -308,134 +435,107 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
       <div className="p-2.5 overflow-y-auto space-y-2 text-[9px]">
         {tab === "stocks" && (
           <>
-            <div className="flex flex-wrap gap-1">
-              <button
-                onClick={() => addStock()}
-                className={`px-2 py-1 rounded border text-[8.5px] font-bold uppercase flex items-center gap-1 ${chipOn}`}
-              >
-                <Plus className="w-2.5 h-2.5" />
-                Add Stock
-              </button>
-              <button
-                onClick={autoArrangeOriginArray}
-                className={`px-2 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${chipOff}`}
-                title="Arrange all stocks in an orderly G54-G59 origin grid"
-              >
-                <LayoutGrid className="w-2.5 h-2.5" />
-                Array Grid
-              </button>
-              <button
-                onClick={() =>
-                  addStock({
-                    name: "Ladle Block",
-                    l: 300,
-                    w: 96,
-                    t: 45,
-                    woodId: "wood_olive",
-                    toolType: "upcut_spiral",
-                    dia: 8,
-                  })
-                }
-                className={`px-2 py-1 rounded border text-[8px] font-bold uppercase ${chipOff}`}
-              >
-                + Ladle
-              </button>
+            <div className="flex items-center justify-between gap-1.5 pb-1">
+              <div className="flex flex-col">
+                <span className="text-[9.5px] font-bold tracking-tight">
+                  Single Stock Lab
+                </span>
+                <span className={`text-[7.5px] ${muted}`}>
+                  Centered G54 billet · equipped bench toolset
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                {onOpenBatchExport && (
+                  <button
+                    onClick={onOpenBatchExport}
+                    className={`px-2 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${chipOff}`}
+                    title="Open batch G-code export"
+                  >
+                    <Download className="w-2.5 h-2.5" />
+                    Export
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    onChange({
+                      ...tableSetup,
+                      lockStocksAndClamps: !tableSetup.lockStocksAndClamps,
+                    })
+                  }
+                  className={`px-2 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${
+                    tableSetup.lockStocksAndClamps ? chipOn : chipOff
+                  }`}
+                  title={
+                    tableSetup.lockStocksAndClamps
+                      ? "Unlock stock & clamps"
+                      : "Lock stock & clamps against accidental moves"
+                  }
+                >
+                  {tableSetup.lockStocksAndClamps ? (
+                    <Lock className="w-2.5 h-2.5" />
+                  ) : (
+                    <Unlock className="w-2.5 h-2.5" />
+                  )}
+                  {tableSetup.lockStocksAndClamps ? "Locked" : "Lock"}
+                </button>
+              </div>
             </div>
 
-            {tableSetup.stocks.map((s, idx) => {
-              const origin = s.originCode ?? ORIGIN_CODES[idx % ORIGIN_CODES.length];
+            {tableSetup.stocks.slice(0, 1).map((s) => {
               const isVisible = s.visible !== false;
+              const isLocked = Boolean(s.locked || tableSetup.lockStocksAndClamps);
               const cnc = s.machining ?? DEFAULT_STOCK_MACHINING;
               const showCnc = expandedCncStockId === s.id;
 
               return (
                 <div
                   key={s.id}
-                  className={`p-2 rounded border space-y-1.5 transition-opacity ${hairline} ${
+                  className={`p-2.5 rounded-xl space-y-2 transition-opacity ${
                     !isVisible ? "opacity-55" : ""
                   } ${
-                    s.isActive
-                      ? isLightStage
-                        ? "bg-sky-50/75"
-                        : "bg-cyan-950/35"
-                      : isLightStage
-                      ? "bg-black/[0.02]"
-                      : "bg-white/[0.03]"
+                    isLightStage ? "bg-slate-900/[0.045]" : "bg-white/[0.07]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
                         style={{ backgroundColor: getWoodSwatchHex(s.woodId) }}
                       />
-                      <select
-                        value={origin}
-                        onChange={(e) =>
-                          updateStock(s.id, { originCode: e.target.value as WorkOffsetOrigin })
-                        }
-                        className={`${inputCls} w-[46px] font-bold shrink-0`}
-                        title="Work Offset Origin"
-                      >
-                        {ORIGIN_CODES.map((code) => (
-                          <option key={code} value={code}>
-                            {code}
-                          </option>
-                        ))}
-                      </select>
+                      <span className={`text-[8px] font-bold tabular-nums shrink-0 ${muted}`}>
+                        G54
+                      </span>
                       <input
                         value={s.name}
+                        disabled={isLocked}
                         onChange={(e) => updateStock(s.id, { name: e.target.value.slice(0, 32) })}
-                        className={`${inputCls} w-full font-bold min-w-0`}
+                        className={`${inputCls} w-full font-bold min-w-0 disabled:opacity-60`}
                       />
                     </div>
                     <button
-                      onClick={() => setActiveStock(s.id)}
-                      className={`px-1.5 py-0.5 rounded border text-[7.5px] font-bold uppercase flex items-center gap-0.5 shrink-0 ${
-                        s.isActive ? chipOn : chipOff
-                      }`}
-                    >
-                      {s.isActive && <Check className="w-2.5 h-2.5" />}
-                      {s.isActive ? "Active" : "Use"}
-                    </button>
-                    <button
                       onClick={() => updateStock(s.id, { visible: !isVisible })}
-                      className={`p-0.5 rounded border ${isVisible ? chipOff : chipOn}`}
+                      className={`p-1 rounded border ${isVisible ? chipOff : chipOn}`}
                       title={isVisible ? "Hide stock from table" : "Show stock on table"}
                     >
                       {isVisible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
                     </button>
-                    <button
-                      onClick={() => duplicateStock(s)}
-                      className={`p-0.5 rounded border ${chipOff}`}
-                      title="Duplicate stock blank"
-                    >
-                      <Copy className="w-2.5 h-2.5" />
-                    </button>
-                    <button
-                      onClick={() => removeStock(s.id)}
-                      disabled={tableSetup.stocks.length <= 1}
-                      className={`p-0.5 rounded border disabled:opacity-30 ${chipOff}`}
-                      title="Remove stock"
-                    >
-                      <Trash2 className="w-2.5 h-2.5" />
-                    </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className={`grid grid-cols-3 gap-1 ${isLocked ? "opacity-60" : ""}`}>
                     <label className="space-y-0.5">
                       <span className={`text-[7.5px] uppercase ${muted}`}>L mm</span>
                       <input
                         type="number"
                         min={60}
                         max={600}
+                        disabled={isLocked}
                         value={s.lengthMm}
                         onChange={(e) =>
                           updateStock(s.id, {
                             lengthMm: Math.max(60, Math.min(600, Number(e.target.value) || 200)),
                           })
                         }
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                     <label className="space-y-0.5">
@@ -444,13 +544,14 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                         type="number"
                         min={24}
                         max={320}
+                        disabled={isLocked}
                         value={s.widthMm}
                         onChange={(e) =>
                           updateStock(s.id, {
                             widthMm: Math.max(24, Math.min(320, Number(e.target.value) || 64)),
                           })
                         }
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                     <label className="space-y-0.5">
@@ -459,24 +560,26 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                         type="number"
                         min={12}
                         max={120}
+                        disabled={isLocked}
                         value={s.thicknessMm}
                         onChange={(e) =>
                           updateStock(s.id, {
                             thicknessMm: Math.max(12, Math.min(120, Number(e.target.value) || 30)),
                           })
                         }
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className={`grid grid-cols-2 gap-1 ${isLocked ? "opacity-60" : ""}`}>
                     <label className="space-y-0.5">
                       <span className={`text-[7.5px] uppercase ${muted}`}>Species</span>
                       <select
                         value={s.woodId}
+                        disabled={isLocked}
                         onChange={(e) => updateStock(s.id, { woodId: e.target.value })}
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       >
                         {WOOD_OPTIONS.map((w) => (
                           <option key={w.id} value={w.id}>
@@ -489,10 +592,11 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                       <span className={`text-[7.5px] uppercase ${muted}`}>Clamp</span>
                       <select
                         value={s.clampStyle}
+                        disabled={isLocked}
                         onChange={(e) =>
                           updateStock(s.id, { clampStyle: e.target.value as TableClampStyle })
                         }
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       >
                         <option value="corner_l">Corner L</option>
                         <option value="low_profile">Low-Profile</option>
@@ -502,15 +606,16 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className={`grid grid-cols-3 gap-1 ${isLocked ? "opacity-60" : ""}`}>
                     <label className="space-y-0.5">
                       <span className={`text-[7.5px] uppercase ${muted}`}>X mm</span>
                       <input
                         type="number"
                         step={5}
+                        disabled={isLocked}
                         value={s.offsetX}
                         onChange={(e) => updateStock(s.id, { offsetX: Number(e.target.value) || 0 })}
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                     <label className="space-y-0.5">
@@ -518,9 +623,10 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                       <input
                         type="number"
                         step={5}
+                        disabled={isLocked}
                         value={s.offsetZ}
                         onChange={(e) => updateStock(s.id, { offsetZ: Number(e.target.value) || 0 })}
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                     <label className="space-y-0.5">
@@ -528,11 +634,12 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                       <input
                         type="number"
                         step={5}
+                        disabled={isLocked}
                         value={s.rotationDeg}
                         onChange={(e) =>
                           updateStock(s.id, { rotationDeg: Number(e.target.value) || 0 })
                         }
-                        className={`${inputCls} w-full`}
+                        className={`${inputCls} w-full disabled:cursor-not-allowed`}
                       />
                     </label>
                   </div>
@@ -551,7 +658,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                   </button>
 
                   {showCnc && (
-                    <div className={`p-1.5 rounded border space-y-1.5 ${hairline}`}>
+                    <div className={`p-2 rounded-lg space-y-1.5 ${isLightStage ? "bg-white/60" : "bg-white/[0.04]"}`}>
                       <div className="grid grid-cols-2 gap-1">
                         <label className="space-y-0.5">
                           <span className={`text-[7px] uppercase ${muted}`}>Machine</span>
@@ -638,7 +745,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                           />
                         </label>
                       </div>
-                      <div className="grid grid-cols-2 gap-1">
+                      <div className="grid grid-cols-3 gap-1">
                         <label className="space-y-0.5">
                           <span className={`text-[7px] uppercase ${muted}`}>RPM</span>
                           <input
@@ -656,7 +763,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                           />
                         </label>
                         <label className="space-y-0.5">
-                          <span className={`text-[7px] uppercase ${muted}`}>Feed mm/m</span>
+                          <span className={`text-[7px] uppercase ${muted}`}>Feed</span>
                           <input
                             type="number"
                             step={100}
@@ -671,6 +778,23 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                             className={`${inputCls} w-full`}
                           />
                         </label>
+                        <label className="space-y-0.5">
+                          <span className={`text-[7px] uppercase ${muted}`}>Stickout</span>
+                          <input
+                            type="number"
+                            step={1}
+                            min={8}
+                            max={80}
+                            value={cnc.stickoutMm ?? 22}
+                            onChange={(e) =>
+                              updateStockMachining(s.id, {
+                                stickoutMm: Math.max(8, Math.min(80, Number(e.target.value) || 22)),
+                              })
+                            }
+                            className={`${inputCls} w-full`}
+                            title="Tool stickout below ER collet in mm (drives deflection & collet collision check)"
+                          />
+                        </label>
                       </div>
                       <label className="flex items-center justify-between pt-0.5 cursor-pointer">
                         <span className={`text-[7.5px] uppercase ${muted}`}>
@@ -682,7 +806,7 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                           onChange={(e) =>
                             updateStockMachining(s.id, { dustCollectorOn: e.target.checked })
                           }
-                          className="accent-cyan-400"
+                          className={isLightStage ? "accent-slate-900" : "accent-white"}
                         />
                       </label>
                     </div>
@@ -691,6 +815,181 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
               );
             })}
           </>
+        )}
+
+        {tab === "bits" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                onClick={addCustomBit}
+                className={`px-2 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${chipOn}`}
+              >
+                <Plus className="w-2.5 h-2.5" />
+                Add Bit
+              </button>
+              <input
+                ref={bitFileInputRef}
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleImportBitsJson(f);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                onClick={() => bitFileInputRef.current?.click()}
+                className={`px-1.5 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${chipOff}`}
+                title="Import custom CNC tool library JSON"
+              >
+                <Upload className="w-2.5 h-2.5" />
+                Import
+              </button>
+              <button
+                onClick={handleExportBitsJson}
+                className={`px-1.5 py-1 rounded border text-[8px] font-bold uppercase flex items-center gap-1 ${chipOff}`}
+                title="Export custom CNC tool library JSON"
+              >
+                <Download className="w-2.5 h-2.5" />
+                JSON
+              </button>
+            </div>
+            {bitImportMsg && (
+              <div className={`text-[8px] font-bold ${isLightStage ? "text-emerald-700" : "text-cyan-300"}`}>
+                {bitImportMsg}
+              </div>
+            )}
+            {customTools.map((b) => (
+              <div
+                key={b.id}
+                className={`p-2.5 rounded-xl space-y-1.5 ${
+                  isLightStage ? "bg-slate-900/[0.025]" : "bg-white/[0.04]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <input
+                    value={b.name}
+                    onChange={(e) => updateCustomBit(b.id, { name: e.target.value.slice(0, 32) })}
+                    className={`${inputCls} w-full font-bold min-w-0`}
+                  />
+                  <button
+                    onClick={() => assignBitToActiveStock(b)}
+                    className={`px-1.5 py-0.5 rounded border text-[7.5px] font-bold uppercase shrink-0 ${chipOn}`}
+                    title="Assign bit diameter, type, flutes & stickout to the active stock"
+                  >
+                    Assign
+                  </button>
+                  <button
+                    onClick={() => removeCustomBit(b.id)}
+                    disabled={customTools.length <= 1}
+                    className={`p-0.5 rounded border disabled:opacity-30 ${chipOff}`}
+                    title="Delete custom bit"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <select
+                    value={b.toolType}
+                    onChange={(e) =>
+                      updateCustomBit(b.id, {
+                        toolType: e.target.value as CustomCncToolItem["toolType"],
+                      })
+                    }
+                    className={`${inputCls} w-full`}
+                  >
+                    {BIT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1">
+                    <span className={`text-[7px] uppercase shrink-0 ${muted}`}>Flutes</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4}
+                      value={b.flutes}
+                      onChange={(e) =>
+                        updateCustomBit(b.id, {
+                          flutes: Math.max(1, Math.min(4, Number(e.target.value) || 2)),
+                        })
+                      }
+                      className={`${inputCls} w-full`}
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  <label className="space-y-0.5">
+                    <span className={`text-[6.5px] uppercase ${muted}`}>Dia</span>
+                    <input
+                      type="number"
+                      step={0.25}
+                      min={0.5}
+                      max={25.4}
+                      value={b.toolDiameterMm}
+                      onChange={(e) =>
+                        updateCustomBit(b.id, {
+                          toolDiameterMm: Math.max(0.5, Number(e.target.value) || 6.35),
+                        })
+                      }
+                      className={`${inputCls} w-full`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className={`text-[6.5px] uppercase ${muted}`}>Shank</span>
+                    <input
+                      type="number"
+                      step={0.25}
+                      min={3}
+                      max={25.4}
+                      value={b.shankDiameterMm}
+                      onChange={(e) =>
+                        updateCustomBit(b.id, {
+                          shankDiameterMm: Math.max(3, Number(e.target.value) || 6.35),
+                        })
+                      }
+                      className={`${inputCls} w-full`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className={`text-[6.5px] uppercase ${muted}`}>Flute</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={4}
+                      max={80}
+                      value={b.fluteLengthMm}
+                      onChange={(e) =>
+                        updateCustomBit(b.id, {
+                          fluteLengthMm: Math.max(4, Number(e.target.value) || 18),
+                        })
+                      }
+                      className={`${inputCls} w-full`}
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className={`text-[6.5px] uppercase ${muted}`}>Stick</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={8}
+                      max={80}
+                      value={b.stickoutMm}
+                      onChange={(e) =>
+                        updateCustomBit(b.id, {
+                          stickoutMm: Math.max(8, Math.min(80, Number(e.target.value) || 24)),
+                        })
+                      }
+                      className={`${inputCls} w-full`}
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
 
         {tab === "tools" && (
@@ -715,8 +1014,8 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
               return (
                 <div
                   key={t.id}
-                  className={`p-2 rounded border space-y-1.5 ${hairline} ${
-                    isLightStage ? "bg-black/[0.02]" : "bg-white/[0.03]"
+                  className={`p-2.5 rounded-xl space-y-1.5 ${
+                    isLightStage ? "bg-slate-900/[0.025]" : "bg-white/[0.04]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -825,6 +1124,20 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
               >
                 <span>Shade Inactive Stocks</span>
                 <span>{tableSetup.shadeInactiveStocks !== false ? "ON" : "OFF"}</span>
+              </button>
+              <button
+                onClick={() =>
+                  onChange({
+                    ...tableSetup,
+                    snapToGrid: tableSetup.snapToGrid === false,
+                  })
+                }
+                className={`w-full py-1.5 px-2 rounded border text-[8.5px] font-bold uppercase flex items-center justify-between ${
+                  tableSetup.snapToGrid !== false ? chipOn : chipOff
+                }`}
+              >
+                <span>Drag Snap (T-Slot 5/10mm)</span>
+                <span>{tableSetup.snapToGrid !== false ? "ON" : "OFF"}</span>
               </button>
               <button
                 onClick={() =>

@@ -1,12 +1,23 @@
-import { CncTabStyle, DesignParameters, GeometryPath } from "../types/design";
+import {
+  CncTabStyle,
+  CustomStockItem,
+  DesignParameters,
+  GeometryPath,
+  TableClampStyle,
+  WorkOffsetOrigin,
+} from "../types/design";
 import { evaluateSpoonSurfaceHeight } from "../geometry/sculptMeshEngine";
-import { CncCalculatorInput, CncCalculationResult } from "./cncMachiningCalculator";
-import { getWoodStructuralRecord } from "../materials/woodStructuralDataset";
+import {
+  CncCalculatorInput,
+  CncCalculationResult,
+  computeCncMachining,
+} from "./cncMachiningCalculator";
+import { getWoodStructuralRecord, StructuralWoodId } from "../materials/woodStructuralDataset";
 
 export type GcodePassType = "rough" | "semi" | "finish" | "cutout";
 export type GcodeMoveKind = "rapid" | "plunge" | "cut";
 export type GcodeSequence = "A" | "B";
-export type GcodePostProcessor = "grbl" | "mach3" | "masso";
+export type GcodePostProcessor = "grbl" | "mach3" | "masso" | "linuxcnc" | "marlin";
 export type GcodeFinishStrategy = "raster" | "cross" | "contour";
 export type GcodeOriginMode = "corner" | "center";
 export type GcodeQualityGrade = "fine" | "optimal" | "heavy" | "risk" | "rapid";
@@ -15,6 +26,10 @@ export interface GcodeGeneratorOptions {
   postProcessor: GcodePostProcessor;
   finishStrategy: GcodeFinishStrategy;
   originMode: GcodeOriginMode;
+  originCode?: WorkOffsetOrigin;
+  clampStyle?: TableClampStyle;
+  stockLabel?: string;
+  stickoutMm?: number;
   dustCollector: boolean;
   safeClearanceMm: number;
 }
@@ -23,6 +38,8 @@ export const DEFAULT_GCODE_GENERATOR_OPTIONS: GcodeGeneratorOptions = {
   postProcessor: "grbl",
   finishStrategy: "raster",
   originMode: "corner",
+  originCode: "G54",
+  clampStyle: "corner_l",
   dustCollector: true,
   safeClearanceMm: 6,
 };
@@ -104,6 +121,8 @@ export interface GcodeProgram {
   postProcessor: GcodePostProcessor;
   finishStrategy: GcodeFinishStrategy;
   originMode: GcodeOriginMode;
+  originCode?: WorkOffsetOrigin;
+  clampStyle?: TableClampStyle;
   dustCollector: boolean;
   moves: GcodeMove[];
   passSpans: GcodePassSpan[];
@@ -138,6 +157,7 @@ export interface GcodeProgram {
   safeZMm: number;
   rpm: number;
   toolDiaMm: number;
+  stickoutMm?: number;
   woodName: string;
   tabs: GcodeProfilingTab[];
   gcodeText: string;
@@ -228,14 +248,16 @@ export function buildGcodeToolpathProgram(
   const rpm = Math.max(1000, cncInput.rpm || 16000);
   const baseScallopUm = Math.max(2, cncResult.scallopHeightUm || 18);
 
+  const originCode: WorkOffsetOrigin = opts.originCode ?? "G54";
+  const clampStyle: TableClampStyle = opts.clampStyle ?? "corner_l";
   const originNote = isCenterOrigin
-    ? "G54 Zero: X0 Y0 Part Center, Z0 Stock Top"
-    : "G54 Zero: X0 Left Stock Edge, Y0 Centerline, Z0 Stock Top";
+    ? `${originCode} Zero: X0 Y0 Part Center, Z0 Stock Top`
+    : `${originCode} Zero: X0 Left Stock Edge, Y0 Centerline, Z0 Stock Top`;
 
   const commonComments = [
     `( SpoonGym - Generative spoon generator 3-Axis CNC )`,
     `( Post: ${opts.postProcessor.toUpperCase()} | Strategy: ${opts.finishStrategy.toUpperCase()} | Seq: ${sequence} - ${isSeqB ? "Mirrored Back Relief" : "Top Concave Bowl"} )`,
-    `( Material: ${wood.name} | Bit: ${cncInput.toolDiameterMm.toFixed(2)}mm ${flutes}F )`,
+    `( Stock: ${opts.stockLabel ?? "Primary Billet"} | Clamp: ${clampStyle.toUpperCase()} | Material: ${wood.name} | Bit: ${cncInput.toolDiameterMm.toFixed(2)}mm ${flutes}F )`,
     `( Target Chipload: ${cncResult.effectiveChiploadMm.toFixed(4)}mm | Scallop: ${baseScallopUm}um )`,
     `( ${originNote} )`,
   ];
@@ -248,7 +270,7 @@ export function buildGcodeToolpathProgram(
       `%`,
       `O0100`,
       ...commonComments,
-      `G21 G40 G49 G80 G90 G17`,
+      `G21 G40 G49 G80 G90 G17 ${originCode}`,
       `T1 M6`,
       `G43 H1 Z${fmt(safeZMm)}`,
       `S${Math.round(rpm)} M3`,
@@ -268,7 +290,7 @@ export function buildGcodeToolpathProgram(
       ...commonComments,
       `G21`,
       `G90`,
-      `G54`,
+      `${originCode}`,
       `T1 M6`,
       `M3 S${Math.round(rpm)}`,
       ...(opts.dustCollector ? [`M8 ; Dust hood / mist ON`] : []),
@@ -281,12 +303,49 @@ export function buildGcodeToolpathProgram(
       `G0 X0.00 Y0.00`,
       `M30`,
     ];
+  } else if (opts.postProcessor === "linuxcnc") {
+    headerLines = [
+      `%`,
+      ...commonComments,
+      `G21 G40 G49 G80 G90 G17 ${originCode}`,
+      `G64 P0.05 ; Path blending tolerance`,
+      `T1 M6`,
+      `S${Math.round(rpm)} M3`,
+      ...(opts.dustCollector ? [`M8 ; Dust collector ON`] : []),
+      `G0 Z${fmt(safeZMm)}`,
+    ];
+    footerLines = [
+      `G0 Z${fmt(safeZMm + 5)}`,
+      ...(opts.dustCollector ? [`M9 ; Dust collector OFF`] : []),
+      `M5 ; Spindle stop`,
+      `G0 X0.00 Y0.00`,
+      `M2`,
+      `%`,
+    ];
+  } else if (opts.postProcessor === "marlin") {
+    headerLines = [
+      ...commonComments.map((l) => `; ${l.replace(/^\(\s*|\s*\)$/g, "")}`),
+      `G21 ; Metric mm`,
+      `G90 ; Absolute positioning`,
+      `${originCode} ; Work offset`,
+      `G0 Z${fmt(safeZMm)} F3000`,
+      `M3 S${Math.round(rpm)} ; Spindle ON`,
+      ...(opts.dustCollector ? [`M8 ; Dust collector ON`] : []),
+    ];
+    footerLines = [
+      `G0 Z${fmt(safeZMm + 5)} F3000`,
+      ...(opts.dustCollector ? [`M9 ; Dust collector OFF`] : []),
+      `M5 ; Spindle OFF`,
+      `G0 X0.00 Y0.00 F3000`,
+      `M18 ; Disable steppers`,
+    ];
   } else {
     headerLines = [
       ...commonComments,
       `G21 ; Metric mm`,
       `G90 ; Absolute coordinates`,
       `G17 ; XY plane`,
+      `${originCode} ; Active stock work offset`,
       `G0 Z${fmt(safeZMm)}`,
       `M3 S${Math.round(rpm)} ; Spindle CW`,
       ...(opts.dustCollector ? [`M8 ; Dust collector / air blast ON`] : []),
@@ -409,7 +468,7 @@ export function buildGcodeToolpathProgram(
     const prefix = opts.postProcessor === "mach3" ? `N${lineNo * 10} ` : "";
     const cmt = comment ? ` (${comment})` : "";
     const gcodeText =
-      opts.postProcessor === "mach3"
+      opts.postProcessor === "mach3" || opts.postProcessor === "linuxcnc"
         ? `${prefix}${cmd} X${fmt(cncX)} Y${fmt(cncY)} Z${fmt(cncZ)}${feedStr}${cmt}`
         : `${cmd} X${fmt(cncX)} Y${fmt(cncY)} Z${fmt(cncZ)}${feedStr}${comment ? ` ; ${comment}` : ""}`;
 
@@ -828,6 +887,8 @@ export function buildGcodeToolpathProgram(
     postProcessor: opts.postProcessor,
     finishStrategy: opts.finishStrategy,
     originMode: opts.originMode,
+    originCode,
+    clampStyle,
     dustCollector: opts.dustCollector,
     moves,
     passSpans,
@@ -866,9 +927,381 @@ export function buildGcodeToolpathProgram(
     safeZMm,
     rpm: Math.round(rpm),
     toolDiaMm: cncInput.toolDiameterMm,
+    stickoutMm: Math.max(8, Math.min(80, opts.stickoutMm ?? cncInput.stickoutMm ?? 22)),
     woodName: wood.name,
     tabs,
     gcodeText,
+  };
+}
+
+export function getPostProcessorExtension(post: GcodePostProcessor): string {
+  switch (post) {
+    case "mach3":
+      return "tap";
+    case "linuxcnc":
+      return "ngc";
+    case "marlin":
+      return "gcode";
+    default:
+      return "nc";
+  }
+}
+
+export interface BatchRampPoint {
+  rpm: number;
+  dwellSec: number;
+  tSec: number;
+}
+
+export interface BatchOriginSection {
+  originCode: WorkOffsetOrigin;
+  stockId: string;
+  stockName: string;
+  woodName: string;
+  dimensions: string;
+  shiftXMm: number;
+  shiftYMm: number;
+  clampStyle: TableClampStyle;
+  toolDiaMm: number;
+  stickoutMm: number;
+  rpm: number;
+  dwellSec: number;
+  rampSteps: BatchRampPoint[];
+  estMinutes: number;
+  moveCount: number;
+  headerLine: string;
+  pauseLine?: string;
+}
+
+export interface BatchGcodeOptions extends Partial<GcodeGeneratorOptions> {
+  selectedStockIds?: string[];
+  pauseBeforeFirstStock?: boolean;
+  pauseBetweenOrigins?: boolean;
+  spindleOffAtPause?: boolean;
+  emitG10ShiftHeaders?: boolean;
+  customPauseNote?: string;
+  defaultDwellSec?: number;
+  perStockDwellSec?: Record<string, number>;
+  spindleRampEnabled?: boolean;
+  spindleRampSteps?: number;
+  spindleRampDurationSec?: number;
+}
+
+export interface BatchGcodeResult {
+  postProcessor: GcodePostProcessor;
+  sequence: GcodeSequence;
+  stockCount: number;
+  origins: WorkOffsetOrigin[];
+  duplicateOrigins: WorkOffsetOrigin[];
+  sections: BatchOriginSection[];
+  estTotalMinutes: number;
+  totalDwellSec: number;
+  spindleRampEnabled: boolean;
+  totalMoves: number;
+  pauseCount: number;
+  gcodeText: string;
+  previewLines: string[];
+}
+
+function formatDwellLine(post: GcodePostProcessor, sec: number, comment: string): string {
+  const isSemi = post === "grbl" || post === "marlin";
+  const cmt = isSemi ? `; ${comment}` : `( ${comment} )`;
+  if (post === "marlin") {
+    return `G4 S${sec.toFixed(1)} ${cmt}`;
+  }
+  return `G4 P${sec.toFixed(2)} ${cmt}`;
+}
+
+function sanitizeGcodeCommentText(raw: string): string {
+  return raw.replace(/[();%\r\n\x00-\x1f\x7f]/g, " ").trim().slice(0, 72);
+}
+
+/**
+ * Generates a single combined G54–G59 batch program for selected/visible stocks,
+ * embedding an Origin Shift Table header and M0 operator pause & prompt blocks between origins.
+ */
+export function buildBatchMultiOriginGcode(
+  stocks: CustomStockItem[],
+  params: DesignParameters,
+  topGeometry: GeometryPath | undefined,
+  baseCncInput: CncCalculatorInput,
+  sequence: GcodeSequence,
+  midX: number,
+  options?: BatchGcodeOptions
+): BatchGcodeResult {
+  const opts: GcodeGeneratorOptions = {
+    ...DEFAULT_GCODE_GENERATOR_OPTIONS,
+    ...options,
+  };
+  const pauseBeforeFirst = Boolean(options?.pauseBeforeFirstStock);
+  const pauseBetween = options?.pauseBetweenOrigins !== false;
+  const spindleOffAtPause = options?.spindleOffAtPause !== false;
+  const emitG10 = Boolean(options?.emitG10ShiftHeaders);
+  const defaultDwellSec = Math.max(0, Math.min(20, options?.defaultDwellSec ?? 2.0));
+  const perStockDwell = options?.perStockDwellSec ?? {};
+  const spindleRampEnabled = options?.spindleRampEnabled !== false;
+  const rampStepCount = Math.max(2, Math.min(5, Math.round(options?.spindleRampSteps ?? 3)));
+  const rampDurationSec = Math.max(0.5, Math.min(15, options?.spindleRampDurationSec ?? 3.0));
+  const customNote = options?.customPauseNote
+    ? sanitizeGcodeCommentText(options.customPauseNote)
+    : "";
+
+  const filtered = options?.selectedStockIds
+    ? stocks.filter((s) => options.selectedStockIds!.includes(s.id))
+    : stocks.filter((s) => s.visible !== false);
+  const effectiveStocks = filtered.length > 0 ? filtered : stocks.slice(0, 1);
+
+  const isCommentSemi = opts.postProcessor === "grbl" || opts.postProcessor === "marlin";
+  const cmt = (text: string) => (isCommentSemi ? `; ${text}` : `( ${text} )`);
+
+  const originCounts = new Map<WorkOffsetOrigin, number>();
+  const duplicateSet = new Set<WorkOffsetOrigin>();
+  const refStock = effectiveStocks[0];
+  const refX = refStock?.offsetX ?? 0;
+  const refZ = refStock?.offsetZ ?? 0;
+
+  const lines: string[] = [];
+  const previewLines: string[] = [];
+  const origins: WorkOffsetOrigin[] = [];
+  const sectionMeta: BatchOriginSection[] = [];
+  let estTotalMinutes = 0;
+  let totalDwellSec = 0;
+  let totalMoves = 0;
+  let pauseCount = 0;
+
+  const pushHeader = (line: string) => {
+    lines.push(line);
+    previewLines.push(line);
+  };
+
+  if (opts.postProcessor === "mach3") pushHeader("%");
+  if (opts.postProcessor === "mach3") pushHeader("O0900");
+  if (opts.postProcessor === "linuxcnc") pushHeader("%");
+
+  pushHeader(
+    cmt(
+      `SpoonGym Batch Multi-Origin CNC Program (${effectiveStocks.length} stock${effectiveStocks.length === 1 ? "" : "s"})`
+    )
+  );
+  pushHeader(
+    cmt(
+      `Post: ${opts.postProcessor.toUpperCase()} | Sequence: ${sequence} | Origin Shifts: ${
+        emitG10 ? "G10 L2 Active" : "Manual Probe"
+      } | M0 Pauses: ${pauseBetween ? "ON" : "OFF"}`
+    )
+  );
+  pushHeader(cmt(`--- ORIGIN SHIFT TABLE (relative to ${refStock?.originCode ?? "G54"}) ---`));
+
+  effectiveStocks.forEach((stock, idx) => {
+    const code: WorkOffsetOrigin = stock.originCode ?? "G54";
+    const c = (originCounts.get(code) ?? 0) + 1;
+    originCounts.set(code, c);
+    if (c > 1) duplicateSet.add(code);
+    const dx = Number((stock.offsetX - refX).toFixed(1));
+    const dy = Number((-(stock.offsetZ - refZ)).toFixed(1));
+    const dims = `${stock.lengthMm}x${stock.widthMm}x${stock.thicknessMm}mm`;
+    const dia = (stock.machining?.toolDiameterMm ?? baseCncInput.toolDiameterMm).toFixed(2);
+    const stick = stock.machining?.stickoutMm ?? baseCncInput.stickoutMm ?? 22;
+    pushHeader(
+      cmt(
+        `#${idx + 1} ${code} | ${sanitizeGcodeCommentText(stock.name)} | dX:${dx >= 0 ? "+" : ""}${dx} dY:${dy >= 0 ? "+" : ""}${dy} | ${dims} | ${dia}mm (S:${stick}) | ${stock.clampStyle}`
+      )
+    );
+  });
+
+  pushHeader(`G21`);
+  pushHeader(`G90`);
+  if (opts.postProcessor !== "marlin") pushHeader(`G17`);
+
+  if (emitG10) {
+    effectiveStocks.forEach((stock) => {
+      const code: WorkOffsetOrigin = stock.originCode ?? "G54";
+      const pIndex = Math.max(1, Math.min(6, Number(code.slice(1)) - 53));
+      const dx = (stock.offsetX - refX).toFixed(2);
+      const dy = (-(stock.offsetZ - refZ)).toFixed(2);
+      pushHeader(`G10 L2 P${pIndex} X${dx} Y${dy} Z0.00 ${cmt(`Set ${code} shift`)}`);
+    });
+  }
+
+  effectiveStocks.forEach((stock, idx) => {
+    const originCode: WorkOffsetOrigin = stock.originCode ?? "G54";
+    origins.push(originCode);
+    const shiftXMm = Number((stock.offsetX - refX).toFixed(1));
+    const shiftYMm = Number((-(stock.offsetZ - refZ)).toFixed(1));
+    const dimensions = `${stock.lengthMm}x${stock.widthMm}x${stock.thicknessMm}mm`;
+
+    const m = stock.machining;
+    const stockCncInput: CncCalculatorInput = {
+      ...baseCncInput,
+      woodId: (stock.woodId || baseCncInput.woodId) as StructuralWoodId,
+      ...(m
+        ? {
+            machineId: m.machineId,
+            toolType: m.toolType,
+            toolDiameterMm: m.toolDiameterMm,
+            flutes: m.flutes,
+            rpm: m.rpm,
+            feedMmMin: m.feedMmMin,
+            stepoverPct: m.stepoverPct,
+            stickoutMm: m.stickoutMm ?? baseCncInput.stickoutMm ?? 22,
+          }
+        : {}),
+    };
+    const stockParams: DesignParameters = {
+      ...params,
+      surfacePattern: params.surfacePattern
+        ? { ...params.surfacePattern, cncBlockThicknessMm: stock.thicknessMm }
+        : params.surfacePattern,
+    };
+    const stockCncResult = computeCncMachining(stockCncInput, stockParams);
+    const prog = buildGcodeToolpathProgram(
+      stockParams,
+      topGeometry,
+      stockCncInput,
+      stockCncResult,
+      sequence,
+      midX,
+      {
+        ...opts,
+        originCode,
+        clampStyle: stock.clampStyle,
+        stockLabel: stock.name,
+        stickoutMm: stockCncInput.stickoutMm,
+        dustCollector: m?.dustCollectorOn ?? opts.dustCollector,
+      }
+    );
+
+    estTotalMinutes += prog.estMinutes;
+    totalMoves += prog.moves.length;
+
+    let pauseLine: string | undefined;
+    const shouldPause = (idx === 0 && pauseBeforeFirst) || (idx > 0 && pauseBetween);
+    if (shouldPause) {
+      pauseCount++;
+      const noteSuffix = customNote ? ` | ${customNote}` : "";
+      const promptText = `PAUSE: Verify ${originCode} (${sanitizeGcodeCommentText(stock.name)}) dX:${shiftXMm >= 0 ? "+" : ""}${shiftXMm} dY:${shiftYMm >= 0 ? "+" : ""}${shiftYMm} | Bit ${stockCncInput.toolDiameterMm.toFixed(2)}mm S:${stockCncInput.stickoutMm ?? 22}mm | Clamps${noteSuffix}`;
+      pauseLine = `M0 ${cmt(`Operator confirm ${originCode} ready`)}`;
+      lines.push(``);
+      previewLines.push(``);
+      const pauseBlock = [
+        `G0 Z${fmt(prog.safeZMm + 8)}`,
+        ...(spindleOffAtPause ? [`M5`, ...(opts.dustCollector ? [`M9`] : [])] : []),
+        cmt(promptText),
+        pauseLine,
+      ];
+      lines.push(...pauseBlock);
+      previewLines.push(...pauseBlock);
+    }
+
+    const headerLine = cmt(
+      `=== ORIGIN ${idx + 1}/${effectiveStocks.length}: ${originCode} | ${sanitizeGcodeCommentText(stock.name)} (${dimensions}) | SHIFT dX:${shiftXMm >= 0 ? "+" : ""}${shiftXMm} dY:${shiftYMm >= 0 ? "+" : ""}${shiftYMm} ===`
+    );
+    const dwellSec = Number(
+      Math.max(0, Math.min(20, perStockDwell[stock.id] ?? defaultDwellSec)).toFixed(2)
+    );
+    const rampSteps: BatchRampPoint[] = [];
+    const rampLines: string[] = [];
+    if (spindleRampEnabled) {
+      const stepDwell = Number((rampDurationSec / rampStepCount).toFixed(2));
+      let tAccum = 0;
+      for (let st = 0; st < rampStepCount; st++) {
+        const frac =
+          rampStepCount === 1 ? 1 : 0.35 + (st / (rampStepCount - 1)) * 0.65;
+        const stepRpm = Math.round((prog.rpm * frac) / 100) * 100;
+        const clampedRpm = st === rampStepCount - 1 ? prog.rpm : Math.max(1000, stepRpm);
+        tAccum += stepDwell;
+        rampSteps.push({ rpm: clampedRpm, dwellSec: stepDwell, tSec: Number(tAccum.toFixed(2)) });
+        rampLines.push(`M3 S${clampedRpm} ${cmt(`Spindle ramp ${st + 1}/${rampStepCount}`)}`);
+        if (st < rampStepCount - 1) {
+          rampLines.push(formatDwellLine(opts.postProcessor, stepDwell, `Ramp step dwell`));
+          totalDwellSec += stepDwell;
+        }
+      }
+      if (dwellSec > 0) {
+        rampLines.push(formatDwellLine(opts.postProcessor, dwellSec, `Settle dwell ${originCode}`));
+        totalDwellSec += dwellSec;
+      }
+    } else {
+      rampSteps.push({ rpm: prog.rpm, dwellSec, tSec: dwellSec });
+      rampLines.push(`M3 S${prog.rpm}`);
+      if (dwellSec > 0) {
+        rampLines.push(formatDwellLine(opts.postProcessor, dwellSec, `Spindle dwell ${originCode}`));
+        totalDwellSec += dwellSec;
+      }
+    }
+
+    const originDwellTotal =
+      (spindleRampEnabled ? (rampStepCount - 1) * (rampDurationSec / rampStepCount) : 0) + dwellSec;
+    estTotalMinutes += originDwellTotal / 60;
+
+    const metaLine = cmt(
+      `Bit: ${stockCncInput.toolDiameterMm.toFixed(2)}mm ${stockCncInput.toolType} | Stickout: ${stockCncInput.stickoutMm ?? 22}mm | Clamp: ${stock.clampStyle} | Dwell: ${dwellSec}s | Est: ${prog.estMinutes} min`
+    );
+
+    sectionMeta.push({
+      originCode,
+      stockId: stock.id,
+      stockName: stock.name,
+      woodName: prog.woodName,
+      dimensions,
+      shiftXMm,
+      shiftYMm,
+      clampStyle: stock.clampStyle,
+      toolDiaMm: stockCncInput.toolDiameterMm,
+      stickoutMm: stockCncInput.stickoutMm ?? 22,
+      rpm: prog.rpm,
+      dwellSec,
+      rampSteps,
+      estMinutes: prog.estMinutes,
+      moveCount: prog.moves.length,
+      headerLine,
+      pauseLine,
+    });
+
+    const originBlock = [
+      ``,
+      headerLine,
+      metaLine,
+      originCode,
+      `G0 Z${fmt(prog.safeZMm + 4)}`,
+      ...rampLines,
+      ...(prog.dustCollector ? [`M8`] : []),
+    ];
+    lines.push(...originBlock, ...prog.moves.map((mv) => mv.gcodeText));
+    previewLines.push(
+      ...originBlock,
+      ...prog.moves.slice(0, 2).map((mv) => mv.gcodeText),
+      cmt(`... ${Math.max(0, prog.moves.length - 3)} toolpath moves omitted in summary preview ...`),
+      ...(prog.moves.length > 2 ? [prog.moves[prog.moves.length - 1].gcodeText] : [])
+    );
+  });
+
+  const endBlock = [
+    ``,
+    `G0 Z${fmt(Math.max(10, opts.safeClearanceMm + 6))}`,
+    ...(opts.dustCollector ? [`M9`] : []),
+    `M5`,
+    `G0 X0.00 Y0.00`,
+    opts.postProcessor === "linuxcnc" ? `M2` : opts.postProcessor === "marlin" ? `M18` : `M30`,
+    ...(opts.postProcessor === "mach3" || opts.postProcessor === "linuxcnc" ? [`%`] : []),
+  ];
+  lines.push(...endBlock);
+  previewLines.push(...endBlock);
+
+  return {
+    postProcessor: opts.postProcessor,
+    sequence,
+    stockCount: effectiveStocks.length,
+    origins,
+    duplicateOrigins: Array.from(duplicateSet),
+    sections: sectionMeta,
+    estTotalMinutes: Number(estTotalMinutes.toFixed(1)),
+    totalDwellSec: Number(totalDwellSec.toFixed(1)),
+    spindleRampEnabled,
+    totalMoves,
+    pauseCount,
+    gcodeText: lines.join("\n"),
+    previewLines,
   };
 }
 
@@ -878,9 +1311,29 @@ export function buildGcodeToolpathProgram(
 export function downloadGcodeFile(program: GcodeProgram, projectName = "spoon"): void {
   const safeName =
     projectName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "spoon";
-  const ext = program.postProcessor === "mach3" ? "tap" : "nc";
+  const ext = getPostProcessorExtension(program.postProcessor);
   const filename = `${safeName}_seq${program.sequence}_${program.postProcessor}_${program.finishStrategy}.${ext}`;
   const blob = new Blob([program.gcodeText], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Triggers browser download of a combined multi-origin G54-G59 batch program.
+ */
+export function downloadBatchGcodeFile(batch: BatchGcodeResult, projectName = "spoon"): void {
+  const safeName =
+    projectName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "spoon";
+  const ext = getPostProcessorExtension(batch.postProcessor);
+  const originTag = batch.origins.length > 1 ? `${batch.origins[0]}-${batch.origins[batch.origins.length - 1]}` : batch.origins[0] ?? "G54";
+  const filename = `${safeName}_batch_${originTag}_seq${batch.sequence}_${batch.postProcessor}.${ext}`;
+  const blob = new Blob([batch.gcodeText], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

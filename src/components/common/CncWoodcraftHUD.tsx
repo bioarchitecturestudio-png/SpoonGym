@@ -35,20 +35,19 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
   const wood = getWoodStructuralRecord(input.woodId);
 
   const panelClass = isLightStage
-    ? "bg-white/84 border border-slate-900/12 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.08)]"
-    : "bg-white/[0.08] border border-white/20 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)]";
-  const hairline = isLightStage ? "border-slate-900/10" : "border-white/15";
-  const muted = isLightStage ? "text-slate-500" : "text-slate-300/80";
+    ? "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
+  const muted = isLightStage ? "text-slate-500" : "text-slate-300/75";
   const inputCls = isLightStage
-    ? "bg-white/85 border-slate-900/15 text-slate-900"
-    : "bg-white/[0.08] border-white/20 text-white";
+    ? "bg-slate-900/[0.04] border border-transparent text-slate-900"
+    : "bg-white/[0.08] border border-transparent text-white";
   const rangeCls = isLightStage ? "accent-slate-900" : "accent-white";
   const chipOn = isLightStage
-    ? "bg-slate-900 text-white border-slate-900"
-    : "bg-white/95 text-slate-950 border-white";
+    ? "bg-slate-900 text-white border border-transparent"
+    : "bg-white/92 text-slate-950 border border-transparent";
   const chipOff = isLightStage
-    ? "bg-white/70 border-slate-900/12 text-slate-600 hover:text-slate-950"
-    : "bg-white/[0.06] border-white/15 text-slate-200 hover:text-white";
+    ? "bg-slate-900/[0.04] border border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.08]"
+    : "bg-white/[0.06] border border-transparent text-slate-200 hover:text-white hover:bg-white/[0.12]";
 
   const statusTone =
     result.qualityStatus === "optimal"
@@ -76,7 +75,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
       className={`fixed right-3 bottom-[68px] z-20 w-[308px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-10.5rem)] flex flex-col rounded-xl font-mono text-[10px] select-none overflow-hidden ${panelClass}`}
     >
       {/* Header & Sub-Tabs */}
-      <div className={`px-3 pt-2.5 pb-2 border-b ${hairline} space-y-2`}>
+      <div className="px-3.5 pt-3 pb-1.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-[0.14em] truncate">
@@ -223,7 +222,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Feed / RPM / Spindle / Stepover Sliders */}
-            <div className={`grid grid-cols-2 gap-x-2.5 gap-y-2 pt-1.5 border-t ${hairline}`}>
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-2 pt-2">
               <label className="space-y-0.5">
                 <div className={`flex justify-between text-[9px] ${muted}`}>
                   <span>FEED</span>
@@ -289,7 +288,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Live Chipsize Quality Gauge */}
-            <div className={`pt-2 border-t ${hairline} space-y-1.5`}>
+            <div className="pt-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className={`flex items-center gap-1 text-[9.5px] font-bold uppercase ${statusTone}`}>
                   {result.qualityStatus === "optimal" ? (
@@ -333,7 +332,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Finish & Power Metrics */}
-            <div className={`grid grid-cols-3 gap-x-2 gap-y-1.5 pt-2 border-t tabular-nums ${hairline}`}>
+            <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 pt-2 tabular-nums">
               <div>
                 <div className={`text-[8px] uppercase ${muted}`}>Scallop</div>
                 <div className="text-[10.5px] font-bold">{result.scallopHeightUm} µm</div>
@@ -352,14 +351,14 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Progressive 3-Axis Stages */}
-            <div className={`pt-2 border-t ${hairline} space-y-1`}>
+            <div className="pt-2 space-y-1">
               <div className="flex items-center justify-between">
                 <span className={`text-[8.5px] uppercase tracking-wider ${muted}`}>
                   3-Axis Progressive Pass
                 </span>
                 <button
                   onClick={() => onChange({ showProgressivePath: !input.showProgressivePath })}
-                  className={`px-1.5 py-0.5 rounded border text-[8.5px] font-bold uppercase ${
+                  className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold uppercase ${
                     input.showProgressivePath ? chipOn : chipOff
                   }`}
                 >
@@ -369,7 +368,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
               {result.progressiveStages.map((st) => (
                 <div
                   key={st.stage}
-                  className={`flex items-center justify-between text-[9px] py-0.5 border-b last:border-b-0 tabular-nums ${hairline}`}
+                  className="flex items-center justify-between text-[9px] py-0.5 tabular-nums"
                 >
                   <span className="font-bold">{st.stage}</span>
                   <span className={muted}>{st.tool}</span>
@@ -419,7 +418,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Structural Coefficients Table */}
-            <div className={`pt-1.5 border-t ${hairline} grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums`}>
+            <div className="pt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
               <div className="flex justify-between">
                 <span className={muted}>Density ρ</span>
                 <span className="font-bold">{wood.densityKgM3} kg/m³</span>
@@ -473,7 +472,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
             </div>
 
             {/* Comparative Stiffness & Bending Ranking Bars */}
-            <div className={`pt-2 border-t ${hairline} space-y-1`}>
+            <div className="pt-2 space-y-1">
               <div className={`text-[8.5px] uppercase tracking-wider ${muted}`}>
                 Relative Bending Strength (MOR)
               </div>
@@ -510,7 +509,7 @@ export const CncWoodcraftHUD: React.FC<CncWoodcraftHUDProps> = ({
               })}
             </div>
 
-            <div className={`pt-2 border-t ${hairline} text-[9px] font-sans leading-snug ${muted}`}>
+            <div className={`pt-2 text-[9px] font-sans leading-snug ${muted}`}>
               <strong>Finish:</strong> {wood.recommendedFinishGrit}. {wood.foodSafetyNote}
             </div>
           </div>

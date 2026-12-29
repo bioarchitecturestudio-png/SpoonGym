@@ -27,6 +27,8 @@ export interface StressSimulationConfig {
   showAnalyticsPanel: boolean;
   grainAngleDeg: number; // -45..+45 deg wood fiber angle relative to spoon spine
   showGrainFlow: boolean;
+  woodStressOverlay?: boolean; // Layer live Hankinson bending stress directly over wood PBR render
+  woodStressOpacity?: number; // 0.15..1.0 overlay blend intensity over wood surface
 }
 
 export const DEFAULT_STRESS_CONFIG: StressSimulationConfig = {
@@ -42,6 +44,8 @@ export const DEFAULT_STRESS_CONFIG: StressSimulationConfig = {
   showAnalyticsPanel: true,
   grainAngleDeg: 0,
   showGrainFlow: false,
+  woodStressOverlay: false,
+  woodStressOpacity: 0.72,
 };
 
 /**

@@ -59,15 +59,9 @@ export const SpoonCockpitTelemetryHUD: React.FC<SpoonCockpitTelemetryHUDProps> =
 
   const cellCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#efe6dc]/75 border-[#3b312d]/10"
-      : "bg-slate-50/90 border-slate-900/8"
-    : "bg-cyan-950/24 border-cyan-400/16";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-cyan-400/18";
+      ? "bg-[#efe6dc]/60 border-transparent"
+      : "bg-slate-50/85 border-transparent"
+    : "bg-white/[0.04] border-transparent";
 
   const muted = isLightStage
     ? isWarmMineral
@@ -87,7 +81,7 @@ export const SpoonCockpitTelemetryHUD: React.FC<SpoonCockpitTelemetryHUDProps> =
       className={`fixed left-3 top-[56px] z-20 w-[274px] max-w-[calc(100vw-1.5rem)] rounded-xl font-mono overflow-hidden ${panelCls}`}
     >
       {/* Cockpit Header Bar */}
-      <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 ${hairline}`}>
+      <div className="px-3 pt-2.5 pb-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             className="w-1.5 h-3.5 rounded-[1px] shrink-0"
@@ -176,7 +170,7 @@ export const SpoonCockpitTelemetryHUD: React.FC<SpoonCockpitTelemetryHUDProps> =
       </div>
 
       {/* Dimensions Envelope Comparison */}
-      <div className={`px-2.5 py-2 border-t space-y-1.5 text-[9px] tabular-nums ${hairline}`}>
+      <div className="px-3 py-2 space-y-1.5 text-[9px] tabular-nums">
         <div className="flex items-center justify-between gap-2">
           <span className={`text-[8px] uppercase font-bold ${muted}`}>Stock Blank</span>
           <span className="font-bold">
@@ -195,11 +189,43 @@ export const SpoonCockpitTelemetryHUD: React.FC<SpoonCockpitTelemetryHUDProps> =
             +{(stockL - spoonL).toFixed(0)}L · +{(stockW - spoonW).toFixed(0)}W · +{(stockT - spoonD).toFixed(0)}H
           </span>
         </div>
+        <div className="pt-1.5 grid grid-cols-2 gap-1.5">
+          <div
+            className={`px-2 py-1 rounded flex items-center justify-between gap-1 ${cellCls} ${
+              cncResult.deflectionStatus === "high"
+                ? "bg-red-500/12 text-red-400"
+                : cncResult.deflectionStatus === "caution"
+                ? "bg-amber-500/12 text-amber-400"
+                : ""
+            }`}
+            title="Estimated carbide bit cantilever deflection at tip"
+          >
+            <span className={`text-[7px] uppercase font-bold ${cncResult.deflectionStatus === "ok" ? muted : ""}`}>
+              Defl.
+            </span>
+            <span className="text-[8.5px] font-bold">{cncResult.toolDeflectionMm.toFixed(3)}mm</span>
+          </div>
+          <div
+            className={`px-2 py-1 rounded flex items-center justify-between gap-1 ${cellCls} ${
+              cncResult.thinWallStatus === "thin"
+                ? "bg-red-500/12 text-red-400"
+                : cncResult.thinWallStatus === "caution"
+                ? "bg-amber-500/12 text-amber-400"
+                : ""
+            }`}
+            title="Minimum estimated wall thickness across bowl, neck, and handle"
+          >
+            <span className={`text-[7px] uppercase font-bold ${cncResult.thinWallStatus === "ok" ? muted : ""}`}>
+              Wall
+            </span>
+            <span className="text-[8.5px] font-bold">{cncResult.minWallThicknessMm.toFixed(1)}mm</span>
+          </div>
+        </div>
       </div>
 
       {/* Multi-Stock Switcher */}
       {stocks.length > 0 && (
-        <div className={`px-2.5 py-2 border-t space-y-1.5 ${hairline}`}>
+        <div className="px-3 pt-1 pb-2.5 space-y-1.5">
           <div className="flex items-center justify-between">
             <span className={`text-[8px] uppercase font-bold flex items-center gap-1 ${muted}`}>
               <Activity className="w-2.5 h-2.5" />

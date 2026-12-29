@@ -51,45 +51,39 @@ export const SmartWoodcraftContextHUD: React.FC<SmartWoodcraftContextHUDProps> =
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/95 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_14px_40px_rgba(59,49,45,0.14)]"
-      : "bg-white/95 border border-slate-900/14 text-slate-900 shadow-[0_14px_40px_rgba(15,23,42,0.12)]"
-    : "bg-[#0c1421]/95 border border-white/18 text-slate-100 shadow-[0_16px_44px_rgba(0,0,0,0.52)]";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-white/12";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_32px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-slate-100 shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const subtleCard = isLightStage
     ? isWarmMineral
-      ? "bg-white/60 border-[#3b312d]/12"
-      : "bg-slate-50/85 border-slate-900/10"
-    : "bg-white/[0.045] border-white/12";
+      ? "bg-[#3b312d]/[0.035] border border-transparent"
+      : "bg-slate-900/[0.03] border border-transparent"
+    : "bg-white/[0.045] border border-transparent";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#71625a]"
       : "text-slate-500"
-    : "text-slate-300/80";
+    : "text-slate-300/75";
 
   const chipOn = isLightStage
     ? isWarmMineral
-      ? "bg-[#3b312d] text-[#faf7f4] border-[#3b312d]"
-      : "bg-slate-900 text-white border-slate-900"
-    : "bg-white text-slate-950 border-white";
+      ? "bg-[#3b312d] text-[#faf7f4] border-transparent"
+      : "bg-slate-900 text-white border-transparent"
+    : "bg-white/92 text-slate-950 border-transparent";
 
   const chipOff = isLightStage
     ? isWarmMineral
-      ? "bg-white/75 border-[#3b312d]/14 text-[#4a3e38] hover:border-[#3b312d]/35"
-      : "bg-white/80 border-slate-900/12 text-slate-700 hover:border-slate-900/30"
-    : "bg-white/[0.06] border-white/14 text-slate-200 hover:border-white/30";
+      ? "bg-[#3b312d]/[0.045] border-transparent text-[#4a3e38] hover:bg-[#3b312d]/[0.09]"
+      : "bg-slate-900/[0.04] border-transparent text-slate-700 hover:bg-slate-900/[0.08]"
+    : "bg-white/[0.06] border-transparent text-slate-200 hover:bg-white/[0.12]";
 
   const rangeCls = isLightStage
     ? isWarmMineral
       ? "accent-[#8a5f52]"
       : "accent-slate-900"
-    : "accent-amber-400";
+    : "accent-white";
 
   const scoreTone =
     insights.overallCraftScore >= 85
@@ -120,7 +114,7 @@ export const SmartWoodcraftContextHUD: React.FC<SmartWoodcraftContextHUDProps> =
       className={`fixed left-3 top-[58px] z-30 w-[328px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-11rem)] flex flex-col rounded-xl font-mono text-[10px] overflow-hidden select-none ${panelCls}`}
     >
       {/* Header */}
-      <div className={`px-3.5 pt-2.5 pb-2 border-b space-y-2 shrink-0 ${hairline}`}>
+      <div className="px-3.5 pt-3 pb-1.5 space-y-2 shrink-0">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] truncate flex items-center gap-1.5">
@@ -308,7 +302,7 @@ export const SmartWoodcraftContextHUD: React.FC<SmartWoodcraftContextHUDProps> =
             </div>
 
             {/* Studio Environment Quick Switch */}
-            <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+            <div className="pt-1 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className={`text-[8.5px] uppercase tracking-[0.12em] flex items-center gap-1 ${muted}`}>
                   <Layers className="w-3 h-3" /> Workbench Backdrop
@@ -487,7 +481,7 @@ export const SmartWoodcraftContextHUD: React.FC<SmartWoodcraftContextHUDProps> =
                   <div className={`text-[8px] ${muted}`}>{insights.wood.densityKgM3} kg/m³</div>
                 </div>
               </div>
-              <div className={`pt-1.5 border-t text-[8.5px] flex justify-between ${hairline} ${muted}`}>
+              <div className="pt-1.5 text-[8.5px] flex justify-between opacity-80">
                 <span>Burn: <strong className="uppercase">{insights.wood.burnSensitivity}</strong></span>
                 <span>Tear-out: <strong className="uppercase">{insights.wood.tearOutRisk}</strong></span>
                 <span>CNC: <strong>{insights.wood.machinabilityRating}/100</strong></span>

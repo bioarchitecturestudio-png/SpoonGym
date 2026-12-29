@@ -142,12 +142,11 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
           `${Math.round(maxStressScale)} MPa`,
         ];
 
-  // Adaptive hyper-white transparent styling (NO backdrop-blur over WebGL)
+  // Adaptive matte cotton-paper minimal styling (NO backdrop-blur over WebGL)
   const panelClass = isLightStage
-    ? "bg-white/82 border border-slate-900/12 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.08)]"
-    : "bg-white/[0.08] border border-white/20 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)]";
-  const hairline = isLightStage ? "border-slate-900/10" : "border-white/15";
-  const muted = isLightStage ? "text-slate-500" : "text-slate-300/80";
+    ? "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
+  const muted = isLightStage ? "text-slate-500" : "text-slate-300/75";
   const axisStroke = isLightStage ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.22)";
   const curveStroke = isLightStage ? "#0f172a" : "#f8fafc";
   const momentStroke = isLightStage ? "rgba(2,132,199,0.55)" : "rgba(125,211,252,0.65)";
@@ -156,10 +155,10 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
     <aside
       id="section-bending-analytics-hud"
       aria-label="Section Bending Stress Analytics"
-      className={`fixed right-3 bottom-[68px] z-20 w-[304px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-140px)] overflow-y-auto rounded-xl p-3 font-mono text-[10px] space-y-2.5 select-none ${panelClass}`}
+      className={`fixed right-3 bottom-[68px] z-20 w-[304px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-140px)] overflow-y-auto rounded-xl p-3.5 font-mono text-[10px] space-y-3 select-none ${panelClass}`}
     >
       {/* Header */}
-      <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${hairline}`}>
+      <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[10px] font-bold uppercase tracking-[0.14em] truncate">
             Section Bending Analytics
@@ -186,7 +185,7 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
       {/* Heatmap Color Legend Bar */}
       <div className="space-y-1">
         <div
-          className={`h-2 w-full rounded-sm border ${hairline}`}
+          className="h-2 w-full rounded-sm"
           style={{ background: getStressRampCssGradient(config.ramp) }}
         />
         <div className={`flex justify-between text-[9px] tabular-nums ${muted}`}>
@@ -207,8 +206,8 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
         <svg
           ref={chartRef}
           viewBox={`0 0 ${cw} ${ch}`}
-          className={`w-full h-[84px] rounded border cursor-ew-resize ${hairline} ${
-            isLightStage ? "bg-slate-900/[0.025]" : "bg-black/20"
+          className={`w-full h-[84px] rounded-lg cursor-ew-resize ${
+            isLightStage ? "bg-slate-900/[0.03]" : "bg-black/25"
           }`}
           onPointerDown={(e) => {
             draggingRef.current = true;
@@ -307,8 +306,8 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
 
         <svg
           viewBox={`0 0 ${sw} ${sh}`}
-          className={`w-full h-[78px] rounded border ${hairline} ${
-            isLightStage ? "bg-slate-900/[0.025]" : "bg-black/20"
+          className={`w-full h-[78px] rounded-lg ${
+            isLightStage ? "bg-slate-900/[0.03]" : "bg-black/25"
           }`}
         >
           <defs>
@@ -381,7 +380,7 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
       </div>
 
       {/* Unboxed Tabular Engineering Readout Grid */}
-      <div className={`grid grid-cols-3 gap-x-2 gap-y-1.5 pt-1.5 border-t tabular-nums ${hairline}`}>
+      <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 pt-1 tabular-nums">
         <div>
           <div className={`text-[8.5px] uppercase ${muted}`}>Von Mises</div>
           <div className="text-[11px] font-bold">{sec.equivalentStressMpa.toFixed(1)} MPa</div>
@@ -409,7 +408,7 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
       </div>
 
       {/* Live Anisotropic Grain-Angle Strength Optimizer (Hankinson) */}
-      <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+      <div className="pt-1 space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-[9px]">
           <span className="uppercase tracking-wider font-bold">
             Grain Angle{" "}
@@ -484,7 +483,7 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
 
       {/* Structural Thickness-vs-Weight & Holes/Pattern Optimizer */}
       {optConfig && optimization && onChangeOptConfig && (
-        <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+        <div className="pt-1 space-y-1.5">
           <button
             onClick={() => setOptExpanded((v) => !v)}
             className="w-full flex items-center justify-between text-[9px] font-bold uppercase tracking-wider"
@@ -635,8 +634,8 @@ export const SectionBendingAnalyticsHUD: React.FC<SectionBendingAnalyticsHUDProp
                 return (
                   <svg
                     viewBox={`0 0 ${pw} ${ph}`}
-                    className={`w-full h-[38px] rounded border ${hairline} ${
-                      isLightStage ? "bg-slate-900/[0.025]" : "bg-black/20"
+                    className={`w-full h-[38px] rounded-lg ${
+                      isLightStage ? "bg-slate-900/[0.03]" : "bg-black/25"
                     }`}
                   >
                     <line

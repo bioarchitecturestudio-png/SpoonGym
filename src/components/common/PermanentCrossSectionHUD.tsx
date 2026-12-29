@@ -143,12 +143,6 @@ export const PermanentCrossSectionHUD: React.FC<PermanentCrossSectionHUDProps> =
       : "bg-white/94 border border-slate-900/14 text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.12)]"
     : "bg-[#060d18]/92 border border-cyan-400/28 text-slate-100 shadow-[0_16px_44px_rgba(0,0,0,0.58)]";
 
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-cyan-400/18";
-
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
@@ -171,7 +165,7 @@ export const PermanentCrossSectionHUD: React.FC<PermanentCrossSectionHUDProps> =
       className={`fixed right-3 ${bottomOffsetClass} z-20 w-[300px] max-w-[calc(100vw-1.5rem)] rounded-xl font-mono overflow-hidden ${panelCls}`}
     >
       {/* Header */}
-      <div className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 ${hairline}`}>
+      <div className="px-3 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <ScanLine className="w-3.5 h-3.5 shrink-0" style={{ color: accent }} />
           <span className="text-[10px] font-bold uppercase tracking-[0.14em] whitespace-nowrap">
@@ -206,108 +200,139 @@ export const PermanentCrossSectionHUD: React.FC<PermanentCrossSectionHUDProps> =
         </div>
       </div>
 
-      {/* Live Blueprint SVG Cross-Section */}
-      <div className={`px-2 pt-2 pb-1 ${isLightStage ? "bg-white/55" : "bg-black/35"}`}>
-        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-[128px] block">
-          {/* Fine cockpit grid */}
+      {/* Live Architectural Section A–A' SVG Drawing (Calidades de Línea & Cross-Hatch) */}
+      <div className={`px-2 pt-2 pb-1 ${isLightStage ? (isWarmMineral ? "bg-[#f9f7f3]" : "bg-[#fbfcfd]") : "bg-[#060d18]"}`}>
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-[132px] block">
           <defs>
-            <pattern id="sg_sec_grid" width="16" height="16" patternUnits="userSpaceOnUse">
+            {/* Dense 45° architectural section cut hatch for solid spoon wall */}
+            <pattern
+              id="sg_cut_hatch"
+              width="4.5"
+              height="4.5"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <rect
+                width="4.5"
+                height="4.5"
+                fill={
+                  isLightStage
+                    ? isWarmMineral
+                      ? "rgba(179,154,141,0.26)"
+                      : "rgba(203,213,225,0.34)"
+                    : "rgba(14,116,144,0.22)"
+                }
+              />
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="4.5"
+                stroke={isLightStage ? "#1c1310" : "#e0f2fe"}
+                strokeWidth="0.9"
+                strokeOpacity={isLightStage ? "0.78" : "0.72"}
+              />
+            </pattern>
+            {/* Dense cross-hatch for thin-wall alert */}
+            <pattern id="sg_cut_alert" width="5" height="5" patternUnits="userSpaceOnUse">
+              <rect width="5" height="5" fill="rgba(239,68,68,0.22)" />
               <path
-                d="M 16 0 L 0 0 0 16"
-                fill="none"
-                stroke={isLightStage ? "rgba(15,23,42,0.06)" : "rgba(34,211,238,0.09)"}
-                strokeWidth="0.6"
+                d="M 0 5 L 5 0 M 0 0 L 5 5"
+                stroke="#dc2626"
+                strokeWidth="0.85"
+                strokeOpacity="0.85"
               />
             </pattern>
           </defs>
-          <rect x="0" y="0" width={svgW} height={svgH} fill="url(#sg_sec_grid)" />
 
-          {/* Centerline datum axis */}
-          <line
-            x1={cx}
-            y1={6}
-            x2={cx}
-            y2={svgH - 6}
-            stroke={isLightStage ? "rgba(15,23,42,0.2)" : "rgba(34,211,238,0.25)"}
-            strokeDasharray="3 3"
-            strokeWidth="0.8"
-          />
-
-          {/* Active stock blank envelope */}
+          {/* Minimal clean stock blank envelope (no grid, corner brackets, or overrun ticks) */}
           <rect
             x={stockRectX}
             y={stockRectY}
             width={stockRectW}
             height={stockRectH}
-            fill={isLightStage ? "rgba(120,80,45,0.05)" : "rgba(34,211,238,0.04)"}
-            stroke={isLightStage ? "rgba(120,80,45,0.45)" : "rgba(148,163,184,0.45)"}
+            fill="none"
+            stroke={isLightStage ? "rgba(44,32,27,0.28)" : "rgba(148,163,184,0.34)"}
             strokeDasharray="4 3"
-            strokeWidth="1"
+            strokeWidth="0.9"
           />
 
-          {/* Reference Bowl Outline Ghost */}
+          {/* Reference Bowl Outline Ghost (0.25mm medium-fine dashed projection line) */}
           {showCompare && sectionT !== 0.22 && (
             <path
               d={buildPath(refBowl.samples)}
               fill="none"
-              stroke={isLightStage ? "rgba(15,23,42,0.28)" : "rgba(148,163,184,0.35)"}
-              strokeDasharray="3 2"
-              strokeWidth="1"
+              stroke={isLightStage ? "rgba(24,18,15,0.42)" : "rgba(148,163,184,0.5)"}
+              strokeDasharray="3.5 2"
+              strokeWidth="0.95"
             />
           )}
 
-          {/* Active Spoon Cross-Section Fill */}
+          {/* Tier 1 Refined Cut Profile: crisp outer contrast halo + 0.5mm india-ink stroke + 45° section hatch */}
           <path
             d={buildPath(cur.samples)}
-            fill={
-              thinWallWarning
-                ? "rgba(239,68,68,0.24)"
-                : isLightStage
-                ? isWarmMineral
-                  ? "rgba(155,91,71,0.22)"
-                  : "rgba(2,132,199,0.20)"
-                : "rgba(34,211,238,0.22)"
-            }
-            stroke={thinWallWarning ? "#ef4444" : accent}
-            strokeWidth="1.6"
+            fill={thinWallWarning ? "url(#sg_cut_alert)" : "url(#sg_cut_hatch)"}
+            stroke={isLightStage ? "#fbfaf7" : "#060d18"}
+            strokeWidth="3.4"
+            strokeLinejoin="round"
+          />
+          <path
+            d={buildPath(cur.samples)}
+            fill={thinWallWarning ? "url(#sg_cut_alert)" : "url(#sg_cut_hatch)"}
+            stroke={thinWallWarning ? "#dc2626" : isLightStage ? "#1c1512" : "#f8fafc"}
+            strokeWidth="1.95"
+            strokeLinejoin="round"
           />
 
-          {/* Stock dimension tag */}
+          {/* Architectural section tag & stock dimension callout */}
           <text
-            x={stockRectX + 4}
-            y={Math.max(10, stockRectY - 3)}
-            fill={isLightStage ? "#64748b" : "#94a3b8"}
-            fontSize="7.5"
+            x={8}
+            y={12}
+            fill={isLightStage ? "#140e0c" : "#f8fafc"}
+            fontSize="8"
+            fontWeight="bold"
+            fontFamily="monospace"
+          >
+            SEC A–A'
+          </text>
+          <text
+            x={stockRectX + stockRectW - 2}
+            y={Math.max(11, stockRectY - 3.5)}
+            textAnchor="end"
+            fill={isLightStage ? "#3b2f2a" : "#94a3b8"}
+            fontSize="6.8"
+            fontWeight="bold"
             fontFamily="monospace"
           >
             STOCK {stockW}×{stockT}mm
           </text>
 
-          {/* Width caliper bar */}
-          <line
-            x1={toX(-cur.halfW)}
-            y1={svgH - 9}
-            x2={toX(cur.halfW)}
-            y2={svgH - 9}
-            stroke={accent}
-            strokeWidth="1"
-          />
+          {/* Architectural dimension witness lines + 45° slash ticks (calidades de línea 0.18mm) */}
+          <g stroke={isLightStage ? "#140e0c" : accent} strokeWidth="0.75">
+            <line x1={toX(-cur.halfW)} y1={svgH - 22} x2={toX(-cur.halfW)} y2={svgH - 6} />
+            <line x1={toX(cur.halfW)} y1={svgH - 22} x2={toX(cur.halfW)} y2={svgH - 6} />
+            <line x1={toX(-cur.halfW) - 4} y1={svgH - 10} x2={toX(cur.halfW) + 4} y2={svgH - 10} />
+            {/* 45° architectural slash ticks */}
+            <line x1={toX(-cur.halfW) - 2.6} y1={svgH - 7.4} x2={toX(-cur.halfW) + 2.6} y2={svgH - 12.6} strokeWidth="1.4" />
+            <line x1={toX(cur.halfW) - 2.6} y1={svgH - 7.4} x2={toX(cur.halfW) + 2.6} y2={svgH - 12.6} strokeWidth="1.4" />
+          </g>
           <text
             x={cx}
             y={svgH - 2}
             textAnchor="middle"
-            fill={accent}
-            fontSize="8"
+            fill={isLightStage ? "#140e0c" : accent}
+            fontSize="7.8"
             fontWeight="bold"
             fontFamily="monospace"
           >
             W {(cur.halfW * 2).toFixed(1)} mm
           </text>
+
         </svg>
       </div>
 
       {/* Live Section Metrics & Thin-Wall Alert */}
-      <div className={`px-2.5 py-1.5 border-t grid grid-cols-3 gap-1.5 text-[8.5px] tabular-nums ${hairline}`}>
+      <div className="px-3 pt-1.5 pb-1 grid grid-cols-3 gap-1.5 text-[8.5px] tabular-nums">
         <div>
           <div className={`text-[7.5px] uppercase ${muted}`}>Min Wall</div>
           <div className={`font-bold flex items-center gap-0.5 ${thinWallWarning ? "text-red-500" : ""}`}>
@@ -326,7 +351,7 @@ export const PermanentCrossSectionHUD: React.FC<PermanentCrossSectionHUDProps> =
       </div>
 
       {/* Interactive Longitudinal Slice Scrubber + Quick Zone Jumps */}
-      <div className={`px-2.5 py-2 border-t space-y-1.5 ${hairline}`}>
+      <div className="px-3 py-2 space-y-1.5">
         <div className="flex items-center justify-between gap-1">
           {(
             [

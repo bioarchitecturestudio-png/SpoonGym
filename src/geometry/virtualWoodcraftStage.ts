@@ -18,6 +18,13 @@ export interface VirtualWoodcraftStageHandles {
   grainRailMat: THREE.LineBasicMaterial;
   grainArrowMat: THREE.MeshBasicMaterial;
   propsGroup: THREE.Group;
+  studioLampGroup: THREE.Group;
+  lampShadeMat: THREE.MeshStandardMaterial;
+  lampAccentMat: THREE.MeshStandardMaterial;
+  lampDiffuserMat: THREE.MeshBasicMaterial;
+  lampBeamMat: THREE.ShaderMaterial;
+  lampPoolMat: THREE.MeshBasicMaterial;
+  lampHeadWorldPos: THREE.Vector3;
   dustPoints: THREE.Points;
   dustMat: THREE.PointsMaterial;
   textures: {
@@ -29,6 +36,7 @@ export interface VirtualWoodcraftStageHandles {
     lightShadow: THREE.CanvasTexture;
     darkShadow: THREE.CanvasTexture;
     dustSprite: THREE.CanvasTexture;
+    lampPool: THREE.CanvasTexture;
   };
   dispose: () => void;
 }
@@ -178,70 +186,62 @@ function createWorkbenchSlabTexture(isDark: boolean): THREE.CanvasTexture {
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
 
-  // Base tone
-  ctx.fillStyle = isDark ? "#111824" : "#d9cbbd";
-  ctx.fillRect(0, 0, w, h);
+  if (isDark) {
+    // Deep blueprint matte slate drafting table
+    ctx.fillStyle = "#0f1724";
+    ctx.fillRect(0, 0, w, h);
 
-  // Subtle horizontal end-to-end bench laminations
-  const staveCount = 12;
-  const staveH = h / staveCount;
-  for (let s = 0; s < staveCount; s++) {
-    const y0 = s * staveH;
-    const toneShift = ((s * 37) % 11) - 5;
-    if (isDark) {
-      ctx.fillStyle = `rgb(${16 + Math.round(toneShift * 0.6)}, ${23 + Math.round(toneShift * 0.7)}, ${34 + Math.round(toneShift * 0.9)})`;
-    } else {
-      ctx.fillStyle = `rgb(${214 + toneShift * 2}, ${199 + toneShift * 2}, ${184 + toneShift * 1.8})`;
+    const staveCount = 12;
+    const staveH = h / staveCount;
+    for (let s = 0; s < staveCount; s++) {
+      const y0 = s * staveH;
+      const toneShift = ((s * 37) % 11) - 5;
+      ctx.fillStyle = `rgb(${15 + Math.round(toneShift * 0.6)}, ${22 + Math.round(toneShift * 0.7)}, ${33 + Math.round(toneShift * 0.9)})`;
+      ctx.fillRect(0, y0, w, staveH);
+      ctx.fillStyle = "rgba(125, 211, 252, 0.14)";
+      ctx.fillRect(0, y0, w, 1.4);
     }
-    ctx.fillRect(0, y0, w, staveH);
+  } else {
+    // Luminous White Matte Cotton Drafting Paper (clean, calm cold-press texture)
+    const paperGrad = ctx.createRadialGradient(w * 0.5, h * 0.48, 30, w * 0.5, h * 0.5, w * 0.62);
+    paperGrad.addColorStop(0, "#fdfcfa");
+    paperGrad.addColorStop(0.58, "#f7f4ef");
+    paperGrad.addColorStop(1, "#ece7df");
+    ctx.fillStyle = paperGrad;
+    ctx.fillRect(0, 0, w, h);
 
-    // Hairline join seam between staves
-    ctx.fillStyle = isDark ? "rgba(56, 189, 248, 0.05)" : "rgba(69, 52, 41, 0.14)";
-    ctx.fillRect(0, y0, w, 1.5);
+    // Subtle organic paper tooth & microscopic cotton grain
+    for (let i = 0; i < 3600; i++) {
+      const px = (i * 197.3 + (i % 13) * 41.7) % w;
+      const py = (i * 313.7 + (i % 19) * 29.3) % h;
+      const isHighlight = i % 3 === 0;
+      const alpha = isHighlight ? 0.14 : 0.022 + ((i * 7) % 10) * 0.003;
+      ctx.fillStyle = isHighlight
+        ? `rgba(255, 255, 255, ${alpha})`
+        : `rgba(82, 68, 58, ${alpha})`;
+      ctx.fillRect(px, py, (i % 5) === 0 ? 2.6 : 1.5, 1.3);
+    }
 
-    // Organic fine wood fiber lines along X
-    for (let i = 0; i < 42; i++) {
-      const fy = y0 + ((i * 19 + s * 13) % Math.max(4, Math.floor(staveH - 2)));
-      const alpha = isDark ? 0.04 + (i % 4) * 0.015 : 0.05 + (i % 4) * 0.02;
-      ctx.strokeStyle = isDark
-        ? `rgba(148, 163, 184, ${alpha})`
-        : `rgba(92, 68, 52, ${alpha})`;
-      ctx.lineWidth = 1;
+    // Delicate pale-rag silk fiber flecks
+    ctx.strokeStyle = "rgba(72, 58, 49, 0.036)";
+    ctx.lineWidth = 0.65;
+    for (let i = 0; i < 220; i++) {
+      const fx = (i * 251.1) % w;
+      const fy = (i * 149.9) % h;
+      const ang = ((i * 73) % 360) * (Math.PI / 180);
+      const len = 3.5 + (i % 7);
       ctx.beginPath();
-      const wave = ((s + i) % 5) * 0.4 + 0.6;
-      for (let x = 0; x <= w; x += 64) {
-        const dy = Math.sin((x / w) * Math.PI * 2 * wave + i) * 1.8;
-        if (x === 0) ctx.moveTo(x, fy + dy);
-        else ctx.lineTo(x, fy + dy);
-      }
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
       ctx.stroke();
     }
   }
 
-  // Subtle recessed bench-dog holes grid in the outer margin
-  const dogStep = 128;
-  for (let x = 64; x < w; x += dogStep) {
-    for (let y = 64; y < h; y += dogStep) {
-      const dx = x - w / 2;
-      const dy = y - h / 2;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist > 220 && dist < 440) {
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = isDark ? "rgba(4, 8, 15, 0.68)" : "rgba(74, 57, 46, 0.24)";
-        ctx.fill();
-        ctx.strokeStyle = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(255, 255, 255, 0.35)";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Radial vignette fade to blend bench slab smoothly into horizon fog
+  // Radial vignette fade to blend white matte paper sheet softly into horizon fog
   ctx.globalCompositeOperation = "destination-in";
-  const mask = ctx.createRadialGradient(w / 2, h / 2, w * 0.16, w / 2, h / 2, w * 0.49);
+  const mask = ctx.createRadialGradient(w / 2, h / 2, w * 0.22, w / 2, h / 2, w * 0.495);
   mask.addColorStop(0, "rgba(255,255,255,1)");
-  mask.addColorStop(0.68, "rgba(255,255,255,0.88)");
+  mask.addColorStop(0.78, "rgba(255,255,255,0.96)");
   mask.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = mask;
   ctx.fillRect(0, 0, w, h);
@@ -254,7 +254,9 @@ function createWorkbenchSlabTexture(isDark: boolean): THREE.CanvasTexture {
 }
 
 /**
- * Generates high-precision Smart Woodcraft Protractor + Metric Ruler Disc texture.
+ * Generates high-precision Architectural Drafting Protractor + Metric Ruler Disc texture
+ * with authentic 4-tier "calidades de línea" (0.75mm heavy cut ring, 0.35mm major axes,
+ * 0.18mm minor arcs, 0.10mm hairline grid) and 45° ink-hatched corner compass wedges.
  */
 function createProtractorDiscTexture(theme: ResolvedStageTheme): THREE.CanvasTexture {
   const size = 1024;
@@ -270,133 +272,94 @@ function createProtractorDiscTexture(theme: ResolvedStageTheme): THREE.CanvasTex
   const ink =
     theme === "atelier"
       ? {
-          grid: "rgba(59, 49, 45, 0.08)",
-          ring: "rgba(59, 49, 45, 0.22)",
-          accent: "rgba(155, 91, 71, 0.56)",
-          text: "rgba(59, 49, 45, 0.62)",
-          discCenter: "rgba(250, 246, 242, 0.52)",
+          hair: "rgba(32, 23, 19, 0.13)",
+          minor: "rgba(32, 23, 19, 0.34)",
+          heavy: "rgba(24, 16, 13, 0.88)",
+          accent: "rgba(138, 63, 44, 0.86)",
+          hatch: "rgba(28, 20, 16, 0.24)",
+          text: "rgba(26, 18, 15, 0.9)",
+          discCenter: "rgba(251, 247, 242, 0.62)",
           discEdge: "rgba(232, 223, 214, 0)",
         }
       : theme === "drafting"
       ? {
-          grid: "rgba(15, 23, 42, 0.06)",
-          ring: "rgba(15, 23, 42, 0.16)",
-          accent: "rgba(2, 132, 199, 0.52)",
-          text: "rgba(15, 23, 42, 0.56)",
-          discCenter: "rgba(255, 255, 255, 0.72)",
+          hair: "rgba(15, 23, 42, 0.11)",
+          minor: "rgba(15, 23, 42, 0.3)",
+          heavy: "rgba(11, 18, 30, 0.88)",
+          accent: "rgba(2, 102, 168, 0.86)",
+          hatch: "rgba(15, 23, 42, 0.2)",
+          text: "rgba(11, 18, 30, 0.9)",
+          discCenter: "rgba(255, 255, 255, 0.78)",
           discEdge: "rgba(238, 242, 247, 0)",
         }
       : {
-          grid: "rgba(56, 189, 248, 0.075)",
-          ring: "rgba(56, 189, 248, 0.2)",
-          accent: "rgba(245, 158, 11, 0.6)",
-          text: "rgba(226, 232, 240, 0.56)",
-          discCenter: "rgba(17, 30, 48, 0.42)",
+          hair: "rgba(125, 211, 252, 0.1)",
+          minor: "rgba(125, 211, 252, 0.3)",
+          heavy: "rgba(226, 232, 240, 0.76)",
+          accent: "rgba(245, 158, 11, 0.85)",
+          hatch: "rgba(125, 211, 252, 0.16)",
+          text: "rgba(241, 245, 249, 0.82)",
+          discCenter: "rgba(14, 24, 38, 0.52)",
           discEdge: "rgba(7, 13, 22, 0)",
         };
 
   // Luminous soft pool at center
   const pool = ctx.createRadialGradient(cx, cy, 10, cx, cy, size * 0.47);
   pool.addColorStop(0, ink.discCenter);
-  pool.addColorStop(0.55, ink.discCenter.replace(/[\d.]+\)$/, "0.18)"));
+  pool.addColorStop(0.55, ink.discCenter.replace(/[\d.]+\)$/, "0.22)"));
   pool.addColorStop(1, ink.discEdge);
   ctx.fillStyle = pool;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle orthogonal drafting grid (20mm feel)
-  ctx.strokeStyle = ink.grid;
-  ctx.lineWidth = 1;
-  const step = 32;
-  for (let i = 0; i <= size; i += step) {
+  // Minimal single datum circle (removed grid, hatched arcs, extra rings & minor ticks)
+  ctx.beginPath();
+  ctx.arc(cx, cy, 310, 0, Math.PI * 2);
+  ctx.strokeStyle = ink.heavy;
+  ctx.lineWidth = 1.45;
+  ctx.globalAlpha = 0.55;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Clean cardinal degree ticks (0°, 90°, 180°, 270° only)
+  for (let deg = 0; deg < 360; deg += 90) {
+    const rad = (deg * Math.PI) / 180;
     ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(size, i);
+    ctx.moveTo(cx + Math.cos(rad) * 300, cy + Math.sin(rad) * 300);
+    ctx.lineTo(cx + Math.cos(rad) * 322, cy + Math.sin(rad) * 322);
+    ctx.strokeStyle = ink.heavy;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.6;
     ctx.stroke();
   }
+  ctx.globalAlpha = 1;
 
-  // Concentric protractor rings
-  const rings = [115, 215, 310, 395, 445];
-  rings.forEach((r, idx) => {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = idx === 2 ? ink.accent : ink.ring;
-    ctx.lineWidth = idx === 2 ? 1.8 : 1;
-    if (idx === 3) ctx.setLineDash([5, 7]);
-    else ctx.setLineDash([]);
-    ctx.stroke();
-  });
-  ctx.setLineDash([]);
+  // Clean faint cardinal crosshair axes
+  ctx.strokeStyle = ink.minor;
+  ctx.lineWidth = 0.9;
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.moveTo(cx - 340, cy);
+  ctx.lineTo(cx + 340, cy);
+  ctx.moveTo(cx, cy - 340);
+  ctx.lineTo(cx, cy + 340);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
 
-  // Protractor degree ticks & crisp cardinal labels
-  ctx.font = "600 13px 'JetBrains Mono', monospace";
+  // Minimal end orientation labels
+  ctx.fillStyle = ink.text;
+  ctx.globalAlpha = 0.68;
+  ctx.font = "700 12px 'JetBrains Mono', monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  for (let deg = 0; deg < 360; deg += 5) {
-    const rad = (deg * Math.PI) / 180;
-    const isCard = deg % 90 === 0;
-    const isMajor = deg % 30 === 0;
-    const isMid = deg % 15 === 0;
-    const r0 = 310;
-    const r1 = isCard ? 336 : isMajor ? 328 : isMid ? 321 : 316;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(rad) * r0, cy + Math.sin(rad) * r0);
-    ctx.lineTo(cx + Math.cos(rad) * r1, cy + Math.sin(rad) * r1);
-    ctx.strokeStyle = isCard || isMajor ? ink.accent : ink.ring;
-    ctx.lineWidth = isCard ? 2 : isMajor ? 1.4 : 0.9;
-    ctx.stroke();
-
-    if (isMajor && !isCard) {
-      const lx = cx + Math.cos(rad) * 348;
-      const ly = cy + Math.sin(rad) * 348;
-      ctx.fillStyle = ink.text;
-      ctx.fillText(`${deg}°`, lx, ly);
-    }
-  }
-
-  // Metric millimeter datum scale along X axis (spoon length centerline)
-  ctx.strokeStyle = ink.accent;
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(cx - 430, cy);
-  ctx.lineTo(cx + 430, cy);
-  ctx.stroke();
-  ctx.strokeStyle = ink.ring;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 430);
-  ctx.lineTo(cx, cy + 430);
-  ctx.stroke();
-
-  // Linear scale ticks along X axis
-  for (let offset = -360; offset <= 360; offset += 24) {
-    if (offset === 0) continue;
-    const isMajor = offset % 96 === 0;
-    const tickH = isMajor ? 11 : 5;
-    ctx.beginPath();
-    ctx.moveTo(cx + offset, cy - tickH);
-    ctx.lineTo(cx + offset, cy + tickH);
-    ctx.strokeStyle = isMajor ? ink.accent : ink.ring;
-    ctx.lineWidth = isMajor ? 1.5 : 1;
-    ctx.stroke();
-  }
-
-  // Small cardinal drafting markers
-  ctx.fillStyle = ink.text;
-  ctx.font = "700 13px 'JetBrains Mono', monospace";
-  ctx.fillText("BOWL −X", cx - 375, cy - 22);
-  ctx.fillText("HANDLE +X", cx + 365, cy - 22);
-  ctx.fillText("0° GRAIN", cx + 190, cy + 20);
-  ctx.fillText("90° CROSS", cx, cy - 365);
+  ctx.fillText("BOWL −X", cx - 372, cy);
+  ctx.fillText("HANDLE +X", cx + 382, cy);
+  ctx.globalAlpha = 1;
 
   // Soft outer radial feather so square plane edge never appears
   ctx.globalCompositeOperation = "destination-in";
   const mask = ctx.createRadialGradient(cx, cy, size * 0.18, cx, cy, size * 0.485);
   mask.addColorStop(0, "rgba(255,255,255,1)");
-  mask.addColorStop(0.76, "rgba(255,255,255,0.78)");
+  mask.addColorStop(0.76, "rgba(255,255,255,0.82)");
   mask.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = mask;
   ctx.fillRect(0, 0, size, size);
@@ -523,6 +486,295 @@ function createWorkshopBenchProps(): THREE.Group {
 }
 
 /**
+ * Generates a soft warm radial light-pool texture cast onto the drafting table directly under the studio lamp.
+ */
+function createLampPoolTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 16, size * 0.5, size * 0.5, size * 0.5);
+  grad.addColorStop(0, "rgba(255, 246, 224, 0.85)");
+  grad.addColorStop(0.32, "rgba(255, 232, 192, 0.42)");
+  grad.addColorStop(0.68, "rgba(255, 218, 168, 0.12)");
+  grad.addColorStop(1, "rgba(255, 210, 150, 0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Builds a minimalist sculptural architectural desk lamp (weighted base, brass pivot joints,
+ * slender dual articulated arms, spun conical matte shade, glowing opal diffuser, and subtle
+ * fading light cone) seated flush at bench y=0 well off-axis so the spoon remains unobstructed.
+ */
+function createArchitecturalStudioLamp(): {
+  group: THREE.Group;
+  shadeMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+  diffuserMat: THREE.MeshBasicMaterial;
+  beamMat: THREE.ShaderMaterial;
+  headWorldPos: THREE.Vector3;
+} {
+  const group = new THREE.Group();
+  group.name = "architectural_studio_lamp";
+
+  const shadeMat = new THREE.MeshStandardMaterial({
+    color: 0x2f2926,
+    roughness: 0.42,
+    metalness: 0.38,
+    side: THREE.DoubleSide,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: 0xc29b61,
+    roughness: 0.26,
+    metalness: 0.88,
+  });
+  const cordMat = new THREE.MeshStandardMaterial({
+    color: 0x23201e,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const diffuserMat = new THREE.MeshBasicMaterial({
+    color: 0xfff0d6,
+    toneMapped: false,
+  });
+
+  // Base coordinates inside benchGroup (world Y = -24)
+  const basePos = new THREE.Vector3(-198, 0, -106);
+  const pivotTurretPos = new THREE.Vector3(basePos.x, 15, basePos.z);
+  const elbowPos = new THREE.Vector3(-172, 118, -86);
+  const headPos = new THREE.Vector3(-116, 134, -50);
+  const targetBenchPos = new THREE.Vector3(0, 22, 0);
+
+  // 1. Stepped chamfered weighted base (LatheGeometry for refined industrial-design silhouette)
+  const baseProfile = [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(29.5, 0),
+    new THREE.Vector2(29.5, 2.2),
+    new THREE.Vector2(27.2, 6.2),
+    new THREE.Vector2(22.0, 7.6),
+    new THREE.Vector2(10.5, 8.2),
+    new THREE.Vector2(8.5, 11.4),
+    new THREE.Vector2(0, 11.4),
+  ];
+  const baseGeo = new THREE.LatheGeometry(baseProfile, 48);
+  const baseMesh = new THREE.Mesh(baseGeo, shadeMat);
+  baseMesh.position.set(basePos.x, 0, basePos.z);
+  baseMesh.castShadow = true;
+  baseMesh.receiveShadow = true;
+  group.add(baseMesh);
+
+  // Subtle brass rotary collar & switch dial on base
+  const collarGeo = new THREE.CylinderGeometry(7.2, 8.8, 5.2, 32);
+  const collar = new THREE.Mesh(collarGeo, accentMat);
+  collar.position.set(basePos.x, 13.6, basePos.z);
+  group.add(collar);
+
+  const dialGeo = new THREE.CylinderGeometry(2.8, 3.0, 2.6, 20);
+  const dial = new THREE.Mesh(dialGeo, accentMat);
+  dial.position.set(basePos.x + 17, 7.8, basePos.z + 10);
+  group.add(dial);
+
+  // Helper to place slim articulated tubular rod between two 3D points
+  const addRod = (
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+    mat: THREE.Material
+  ) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    const rodGeo = new THREE.CylinderGeometry(radius, radius, len, 14);
+    const rod = new THREE.Mesh(rodGeo, mat);
+    rod.position.addVectors(a, b).multiplyScalar(0.5);
+    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    rod.castShadow = true;
+    group.add(rod);
+  };
+
+  // Helper to place turned brass pin hinge knuckle
+  const addKnuckle = (pos: THREE.Vector3, radius: number, width: number) => {
+    const kGeo = new THREE.CylinderGeometry(radius, radius, width, 24);
+    kGeo.rotateX(Math.PI / 2);
+    const k = new THREE.Mesh(kGeo, accentMat);
+    k.position.copy(pos);
+    group.add(k);
+    const capGeo = new THREE.CylinderGeometry(radius * 0.45, radius * 0.45, width + 1.4, 16);
+    capGeo.rotateX(Math.PI / 2);
+    const c = new THREE.Mesh(capGeo, shadeMat);
+    c.position.copy(pos);
+    group.add(c);
+  };
+
+  // 2. Twin parallel articulated lower arms + brass tension rod
+  const armAxis = new THREE.Vector3(-0.55, 0, 0.84).normalize();
+  const armOff = armAxis.clone().multiplyScalar(2.6);
+  addRod(pivotTurretPos.clone().add(armOff), elbowPos.clone().add(armOff), 1.28, shadeMat);
+  addRod(pivotTurretPos.clone().sub(armOff), elbowPos.clone().sub(armOff), 1.28, shadeMat);
+
+  // Subtle brass tie-bars between twin lower rods
+  for (const t of [0.28, 0.68]) {
+    const mid = new THREE.Vector3().lerpVectors(pivotTurretPos, elbowPos, t);
+    addRod(mid.clone().add(armOff), mid.clone().sub(armOff), 0.72, accentMat);
+  }
+
+  // Turned brass counterweight behind base pivot for classic architectural balance
+  const backDir = new THREE.Vector3().subVectors(headPos, elbowPos).normalize();
+  const cwPos = elbowPos.clone().addScaledVector(backDir, -14).add(new THREE.Vector3(0, -3, 0));
+  addRod(elbowPos, cwPos, 1.15, accentMat);
+  const cwGeo = new THREE.CylinderGeometry(5.2, 5.2, 7.6, 28);
+  cwGeo.rotateZ(Math.PI * 0.5);
+  const cwMesh = new THREE.Mesh(cwGeo, shadeMat);
+  cwMesh.position.copy(cwPos);
+  group.add(cwMesh);
+
+  addKnuckle(pivotTurretPos, 4.0, 9.2);
+  addKnuckle(elbowPos, 4.6, 10.0);
+
+  // 3. Upper cantilevered boom arm + slim brass tension wire
+  const yokeMount = headPos.clone().add(new THREE.Vector3(0, 18, 0));
+  addRod(elbowPos, yokeMount, 1.55, shadeMat);
+  const wireStart = elbowPos.clone().add(new THREE.Vector3(0, 5.2, 0));
+  const wireEnd = yokeMount.clone().add(new THREE.Vector3(-4, 2.5, 0));
+  addRod(wireStart, wireEnd, 0.36, accentMat);
+
+  // 4. Gimbal fork/yoke cradling the spun parabolic shade
+  const headPivot = new THREE.Group();
+  headPivot.position.copy(headPos);
+  const aimDir = new THREE.Vector3().subVectors(targetBenchPos, headPos).normalize();
+  headPivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), aimDir);
+
+  // Brass gimbal collar + side stirrup arch
+  addKnuckle(new THREE.Vector3(0, 18, 0), 3.4, 7.5);
+  const yokeGeo = new THREE.TorusGeometry(10.5, 1.05, 12, 28, Math.PI);
+  const yoke = new THREE.Mesh(yokeGeo, accentMat);
+  yoke.position.y = 12;
+  yoke.rotation.y = Math.PI * 0.25;
+  headPivot.add(yoke);
+
+  // Vented cooling chimney cap atop shade
+  const chimneyGeo = new THREE.CylinderGeometry(5.6, 7.4, 8.8, 32);
+  const chimney = new THREE.Mesh(chimneyGeo, accentMat);
+  chimney.position.y = 13.5;
+  headPivot.add(chimney);
+
+  const ventRingGeo = new THREE.TorusGeometry(6.8, 0.52, 10, 32);
+  ventRingGeo.rotateX(Math.PI / 2);
+  const ventRing = new THREE.Mesh(ventRingGeo, shadeMat);
+  ventRing.position.y = 10.6;
+  headPivot.add(ventRing);
+
+  // Sculptural curved parabolic bell shade (LatheGeometry — zero flat cone look!)
+  const shadeProfile = [
+    new THREE.Vector2(6.8, 10.2),
+    new THREE.Vector2(9.2, 8.6),
+    new THREE.Vector2(14.5, 4.2),
+    new THREE.Vector2(20.6, -2.5),
+    new THREE.Vector2(25.2, -9.8),
+    new THREE.Vector2(27.0, -15.2),
+    new THREE.Vector2(26.4, -15.6),
+  ];
+  const shadeGeo = new THREE.LatheGeometry(shadeProfile, 48);
+  const shade = new THREE.Mesh(shadeGeo, shadeMat);
+  shade.castShadow = true;
+  headPivot.add(shade);
+
+  // Rolled brushed-brass bottom lip rim
+  const rimGeo = new THREE.TorusGeometry(26.8, 0.68, 12, 56);
+  rimGeo.rotateX(Math.PI / 2);
+  const rim = new THREE.Mesh(rimGeo, accentMat);
+  rim.position.y = -15.2;
+  headPivot.add(rim);
+
+  // Subtle recessed warm opal bulb dome & diffuser baffle inside shade
+  const diffGeo = new THREE.CircleGeometry(20.5, 36);
+  diffGeo.rotateX(Math.PI / 2);
+  const diff = new THREE.Mesh(diffGeo, diffuserMat);
+  diff.position.y = -10.8;
+  headPivot.add(diff);
+
+  const bulbGeo = new THREE.SphereGeometry(5.8, 24, 16, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
+  const bulb = new THREE.Mesh(bulbGeo, diffuserMat);
+  bulb.position.y = -10.4;
+  headPivot.add(bulb);
+
+  // Refined soft volumetric light cone fading gracefully from shade mouth to table
+  const beamHeight = 162;
+  const beamGeo = new THREE.CylinderGeometry(23.5, 106, beamHeight, 40, 1, true);
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffe9c7) },
+      uOpacity: { value: 0.065 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        float vert = smoothstep(0.0, 0.72, vUv.y) * (1.0 - smoothstep(0.9, 1.0, vUv.y));
+        float edge = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.75);
+        float a = vert * edge * uOpacity;
+        if (a <= 0.002) discard;
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+  beamMesh.position.y = -15.4 - beamHeight * 0.5;
+  headPivot.add(beamMesh);
+
+  group.add(headPivot);
+
+  // 5. Braided textile cord gracefully draping from base rear along the table surface
+  const cordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(basePos.x - 16, 4.2, basePos.z - 22),
+    new THREE.Vector3(basePos.x - 36, 1.2, basePos.z - 42),
+    new THREE.Vector3(basePos.x - 72, 1.0, basePos.z - 56),
+    new THREE.Vector3(basePos.x - 122, 1.0, basePos.z - 44),
+  ]);
+  const cordGeo = new THREE.TubeGeometry(cordCurve, 28, 0.95, 8, false);
+  const cordMesh = new THREE.Mesh(cordGeo, cordMat);
+  group.add(cordMesh);
+
+  // Upper braided jumper loop at the elbow joint
+  const elbowCordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(elbowPos.x - 4, elbowPos.y - 10, elbowPos.z - 3),
+    new THREE.Vector3(elbowPos.x - 14, elbowPos.y + 4, elbowPos.z - 10),
+    new THREE.Vector3(elbowPos.x + 8, elbowPos.y + 14, elbowPos.z + 2),
+  ]);
+  const elbowCordGeo = new THREE.TubeGeometry(elbowCordCurve, 18, 0.78, 8, false);
+  const elbowCord = new THREE.Mesh(elbowCordGeo, cordMat);
+  group.add(elbowCord);
+
+  const headWorldPos = new THREE.Vector3(headPos.x, headPos.y - 24 - 12, headPos.z);
+
+  return { group, shadeMat, accentMat, diffuserMat, beamMat, headWorldPos };
+}
+
+/**
  * Builds the complete Smart Virtual Woodcraft procedural backdrop & workbench stage.
  */
 export function createVirtualWoodcraftStage(
@@ -538,8 +790,9 @@ export function createVirtualWoodcraftStage(
   const lightShadow = createShadowDiscTexture(false);
   const darkShadow = createShadowDiscTexture(true);
   const dustSprite = createDustSpriteTexture();
+  const lampPool = createLampPoolTexture();
 
-  for (const t of [atelierDisc, draftingDisc, nightDisc, atelierSlab, darkSlab]) {
+  for (const t of [atelierDisc, draftingDisc, nightDisc, atelierSlab, darkSlab, lampPool]) {
     t.anisotropy = maxAnisotropy;
   }
 
@@ -559,7 +812,25 @@ export function createVirtualWoodcraftStage(
   });
   const slabMesh = new THREE.Mesh(slabGeo, slabMat);
   slabMesh.position.y = -0.6;
+  slabMesh.receiveShadow = true;
   benchGroup.add(slabMesh);
+
+  // 1b. Focused warm light pool cast on the drafting table under the studio lamp
+  const lampPoolGeo = new THREE.PlaneGeometry(430, 360);
+  lampPoolGeo.rotateX(-Math.PI / 2);
+  const lampPoolMat = new THREE.MeshBasicMaterial({
+    map: lampPool,
+    color: 0xffe9c7,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.42,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const lampPoolMesh = new THREE.Mesh(lampPoolGeo, lampPoolMat);
+  lampPoolMesh.position.set(-28, 0.02, -14);
+  benchGroup.add(lampPoolMesh);
 
   // 2. Calibrated brass/anodized inlay datum ring seated flush on the bench
   const inlayRingGeo = new THREE.RingGeometry(156, 158.2, 96);
@@ -599,12 +870,7 @@ export function createVirtualWoodcraftStage(
   grainRailGroup.name = "grain_axis_rails";
   grainRailGroup.position.y = 0.32;
 
-  const railPts: number[] = [];
-  for (let i = -2; i <= 2; i++) {
-    const z = i * 24;
-    const halfLen = i === 0 ? 154 : 122;
-    railPts.push(-halfLen, 0, z, halfLen, 0, z);
-  }
+  const railPts: number[] = [-154, 0, 0, 154, 0, 0];
   const railGeo = new THREE.BufferGeometry();
   railGeo.setAttribute("position", new THREE.Float32BufferAttribute(railPts, 3));
   const grainRailMat = new THREE.LineBasicMaterial({
@@ -648,6 +914,11 @@ export function createVirtualWoodcraftStage(
   const propsGroup = createWorkshopBenchProps();
   benchGroup.add(propsGroup);
 
+  // 6b. Sculptural architectural studio lamp fixture (rear-left off-axis)
+  const lamp = createArchitecturalStudioLamp();
+  const studioLampGroup = lamp.group;
+  benchGroup.add(studioLampGroup);
+
   // 7. Gentle warm workshop sawdust / light-shaft motes
   const moteCount = 96;
   const motePositions = new Float32Array(moteCount * 3);
@@ -690,7 +961,17 @@ export function createVirtualWoodcraftStage(
     shadowMat.dispose();
     dustGeo.dispose();
     dustMat.dispose();
+    lampPoolGeo.dispose();
+    lampPoolMat.dispose();
     propsGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const m = child.material;
+        if (Array.isArray(m)) m.forEach((x) => x.dispose());
+        else m.dispose();
+      }
+    });
+    studioLampGroup.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.geometry.dispose();
         const m = child.material;
@@ -706,6 +987,7 @@ export function createVirtualWoodcraftStage(
     lightShadow.dispose();
     darkShadow.dispose();
     dustSprite.dispose();
+    lampPool.dispose();
   };
 
   return {
@@ -723,6 +1005,13 @@ export function createVirtualWoodcraftStage(
     grainRailMat,
     grainArrowMat,
     propsGroup,
+    studioLampGroup,
+    lampShadeMat: lamp.shadeMat,
+    lampAccentMat: lamp.accentMat,
+    lampDiffuserMat: lamp.diffuserMat,
+    lampBeamMat: lamp.beamMat,
+    lampPoolMat,
+    lampHeadWorldPos: lamp.headWorldPos,
     dustPoints,
     dustMat,
     textures: {
@@ -734,6 +1023,7 @@ export function createVirtualWoodcraftStage(
       lightShadow,
       darkShadow,
       dustSprite,
+      lampPool,
     },
     dispose,
   };
@@ -762,42 +1052,70 @@ export function updateVirtualWoodcraftStage(
 
   if (theme === "atelier") {
     handles.slabMat.map = handles.textures.atelierSlab;
-    handles.slabMat.color.setHex(0xefe6dc);
-    handles.slabMat.opacity = 0.88;
+    handles.slabMat.color.setHex(0xfbf9f6);
+    handles.slabMat.roughness = 0.96;
+    handles.slabMat.metalness = 0.0;
+    handles.slabMat.opacity = 0.96;
     handles.discMat.map = handles.textures.atelierDisc;
-    handles.discMat.opacity = 0.94;
+    handles.discMat.opacity = 0.92;
     handles.shadowMat.map = handles.textures.lightShadow;
-    handles.shadowMat.opacity = 0.82;
+    handles.shadowMat.opacity = 0.72;
     handles.inlayRingMat.color.setHex(0xb88f59);
-    handles.inlayRingMat.opacity = 0.56;
+    handles.inlayRingMat.opacity = 0.0;
     handles.dustMat.color.setHex(0xffeed6);
-    handles.dustMat.opacity = 0.34;
-    handles.propsGroup.visible = showBenchProps;
+    handles.dustMat.opacity = 0.16;
+    handles.lampShadeMat.color.setHex(0x2f2926);
+    handles.lampAccentMat.color.setHex(0xc29b61);
+    handles.lampDiffuserMat.color.setHex(0xffeed2);
+    handles.lampBeamMat.uniforms.uColor.value.setHex(0xffebc8);
+    handles.lampBeamMat.uniforms.uOpacity.value = 0.065;
+    handles.lampPoolMat.color.setHex(0xffe8c2);
+    handles.lampPoolMat.opacity = 0.42;
+    handles.propsGroup.visible = false;
+    void showBenchProps;
   } else if (theme === "drafting") {
     handles.slabMat.map = handles.textures.atelierSlab;
-    handles.slabMat.color.setHex(0xf4f7fb);
-    handles.slabMat.opacity = 0.22;
+    handles.slabMat.color.setHex(0xffffff);
+    handles.slabMat.roughness = 0.97;
+    handles.slabMat.metalness = 0.0;
+    handles.slabMat.opacity = 0.96;
     handles.discMat.map = handles.textures.draftingDisc;
-    handles.discMat.opacity = 0.95;
+    handles.discMat.opacity = 0.88;
     handles.shadowMat.map = handles.textures.lightShadow;
-    handles.shadowMat.opacity = 0.78;
+    handles.shadowMat.opacity = 0.68;
     handles.inlayRingMat.color.setHex(0x64748b);
-    handles.inlayRingMat.opacity = 0.32;
+    handles.inlayRingMat.opacity = 0.0;
     handles.dustMat.color.setHex(0xbae6fd);
-    handles.dustMat.opacity = 0.16;
+    handles.dustMat.opacity = 0.08;
+    handles.lampShadeMat.color.setHex(0x334155);
+    handles.lampAccentMat.color.setHex(0xcbd5e1);
+    handles.lampDiffuserMat.color.setHex(0xfff7ea);
+    handles.lampBeamMat.uniforms.uColor.value.setHex(0xfff4e0);
+    handles.lampBeamMat.uniforms.uOpacity.value = 0.045;
+    handles.lampPoolMat.color.setHex(0xfff3de);
+    handles.lampPoolMat.opacity = 0.28;
     handles.propsGroup.visible = false;
   } else {
     handles.slabMat.map = handles.textures.darkSlab;
     handles.slabMat.color.setHex(0x1f2d42);
-    handles.slabMat.opacity = 0.86;
+    handles.slabMat.roughness = 0.86;
+    handles.slabMat.metalness = 0.04;
+    handles.slabMat.opacity = 0.88;
     handles.discMat.map = handles.textures.nightDisc;
     handles.discMat.opacity = 0.92;
     handles.shadowMat.map = handles.textures.darkShadow;
-    handles.shadowMat.opacity = 0.88;
+    handles.shadowMat.opacity = 0.9;
     handles.inlayRingMat.color.setHex(0xd97706);
     handles.inlayRingMat.opacity = 0.42;
     handles.dustMat.color.setHex(0xfde68a);
     handles.dustMat.opacity = 0.28;
+    handles.lampShadeMat.color.setHex(0x1e293b);
+    handles.lampAccentMat.color.setHex(0xd99b52);
+    handles.lampDiffuserMat.color.setHex(0xffe1b0);
+    handles.lampBeamMat.uniforms.uColor.value.setHex(0xffd79a);
+    handles.lampBeamMat.uniforms.uOpacity.value = 0.14;
+    handles.lampPoolMat.color.setHex(0xffcf87);
+    handles.lampPoolMat.opacity = 0.36;
     handles.propsGroup.visible = showBenchProps;
   }
 

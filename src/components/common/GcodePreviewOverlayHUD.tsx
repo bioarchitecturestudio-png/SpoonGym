@@ -35,6 +35,7 @@ import {
   GcodeProgram,
   GcodeQualityGrade,
   GcodeSequence,
+  getPostProcessorExtension,
 } from "../../analysis/gcodeToolpathEngine";
 import {
   CuttingSimStats,
@@ -100,6 +101,11 @@ interface GcodePreviewOverlayHUDProps {
   onClearImport: () => void;
   collisionCount: number;
   collisionErrorCount: number;
+  clampHitCount?: number;
+  visibleStockCount?: number;
+  onAutoAvoidClamps?: () => void;
+  onExportBatch?: () => void;
+  onRequestExport?: (proceed: () => void) => void;
   onClose: () => void;
 }
 
@@ -173,6 +179,11 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
   onClearImport,
   collisionCount,
   collisionErrorCount,
+  clampHitCount = 0,
+  visibleStockCount = 1,
+  onAutoAvoidClamps,
+  onExportBatch,
+  onRequestExport,
   onClose,
 }) => {
   const [showCode, setShowCode] = useState(false);
@@ -187,39 +198,39 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_12px_32px_rgba(59,49,45,0.12)]"
-      : "bg-white/94 border border-slate-900/14 text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.10)]"
-    : "bg-slate-950/88 border border-white/18 text-white shadow-[0_14px_38px_rgba(0,0,0,0.48)]";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_8px_28px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_8px_28px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const hairline = isLightStage
     ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-white/14";
+      ? "border-[#3b312d]/6"
+      : "border-slate-900/6"
+    : "border-white/8";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
       : "text-slate-500"
-    : "text-slate-300/80";
+    : "text-slate-300/75";
 
   const chipOn = isLightStage
     ? isWarmMineral
-      ? "bg-[#3b312d] text-[#faf7f4] border-[#3b312d]"
-      : "bg-slate-900 text-white border-slate-900"
-    : "bg-white/95 text-slate-950 border-white";
+      ? "bg-[#3b312d] text-[#faf7f4] border-transparent"
+      : "bg-slate-900 text-white border-transparent"
+    : "bg-white/92 text-slate-950 border-transparent";
 
   const chipOff = isLightStage
     ? isWarmMineral
-      ? "bg-white/75 border-[#3b312d]/14 text-[#5e514b] hover:text-[#2d2522]"
-      : "bg-white/80 border-slate-900/12 text-slate-600 hover:text-slate-950"
-    : "bg-white/[0.06] border-white/15 text-slate-200 hover:text-white";
+      ? "bg-[#3b312d]/[0.045] border-transparent text-[#5e514b] hover:text-[#2d2522] hover:bg-[#3b312d]/[0.09]"
+      : "bg-slate-900/[0.04] border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.08]"
+    : "bg-white/[0.06] border-transparent text-slate-200 hover:text-white hover:bg-white/[0.12]";
 
   const subBarBg = isLightStage
     ? isWarmMineral
-      ? "bg-[#eee5dc]/55"
-      : "bg-slate-50/85"
-    : "bg-white/[0.04]";
+      ? "bg-[#eee5dc]/35"
+      : "bg-slate-900/[0.02]"
+    : "bg-white/[0.03]";
 
   const surroundingLines = useMemo(() => {
     if (!showCode || program.moves.length === 0) return [];
@@ -258,7 +269,7 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
   };
 
   const elapsedMin = activeMove ? (activeMove.cumTimeSec / 60).toFixed(1) : "0.0";
-  const exportExt = postProcessor === "mach3" ? ".tap" : ".nc";
+  const exportExt = `.${getPostProcessorExtension(postProcessor)}`;
 
   return (
     <div
@@ -433,13 +444,27 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
             {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
           </button>
           <button
-            onClick={() => downloadGcodeFile(program, projectName)}
+            onClick={() => {
+              const doExport = () => downloadGcodeFile(program, projectName);
+              if (onRequestExport) onRequestExport(doExport);
+              else doExport();
+            }}
             className={`px-2 py-1 rounded border text-[9.5px] font-bold uppercase flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${chipOn}`}
             title={`Download ${postProcessor.toUpperCase()} metric ${exportExt} G-code file`}
           >
             <FileDown className="w-3 h-3" />
             <span className="hidden md:inline">{exportExt}</span>
           </button>
+          {onExportBatch && (
+            <button
+              onClick={onExportBatch}
+              className={`px-1.5 py-1 rounded border text-[9px] font-bold uppercase flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${chipOff}`}
+              title={`Open Batch G54–G59 G-code export modal (${visibleStockCount} visible stock${visibleStockCount === 1 ? "" : "s"})`}
+            >
+              <Layers className="w-3 h-3" />
+              <span className="hidden lg:inline">Batch({visibleStockCount})</span>
+            </button>
+          )}
           <button
             onClick={onClose}
             className={`p-1 rounded border transition-colors whitespace-nowrap shrink-0 ${chipOff}`}
@@ -486,6 +511,8 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
                 { id: "grbl", label: "GRBL" },
                 { id: "mach3", label: "Mach3" },
                 { id: "masso", label: "MASSO" },
+                { id: "linuxcnc", label: "LinuxCNC" },
+                { id: "marlin", label: "Marlin" },
               ] as Array<{ id: GcodePostProcessor; label: string }>
             ).map((opt) => (
               <button
@@ -872,16 +899,35 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
       </div>
 
       {/* 4. Pre-flight Warnings Strip */}
-      {program.warnings.length > 0 && (
+      {(program.warnings.length > 0 || (clampHitCount > 0 && onAutoAvoidClamps)) && (
         <div
-          className={`px-2.5 py-1 border-t flex items-center gap-2 text-[8.5px] ${hairline} ${
-            isLightStage
+          className={`px-2.5 py-1 border-t flex items-center justify-between gap-2 text-[8.5px] ${hairline} ${
+            clampHitCount > 0
+              ? isLightStage
+                ? "bg-red-50/90 text-red-900"
+                : "bg-red-950/55 text-red-200"
+              : isLightStage
               ? "bg-amber-50/90 text-amber-900"
               : "bg-amber-950/55 text-amber-200"
           }`}
         >
-          <AlertTriangle className="w-3 h-3 shrink-0" />
-          <div className="truncate font-semibold">{program.warnings.join(" · ")}</div>
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <div className="truncate font-semibold">
+              {clampHitCount > 0
+                ? `${clampHitCount} clamp conflict${clampHitCount === 1 ? "" : "s"} detected — raise clearance plane to clear fixtures.`
+                : program.warnings.join(" · ")}
+            </div>
+          </div>
+          {clampHitCount > 0 && onAutoAvoidClamps && (
+            <button
+              onClick={onAutoAvoidClamps}
+              className="px-1.5 py-0.5 rounded border border-red-400/60 bg-red-500/20 hover:bg-red-500/35 text-[8px] font-bold uppercase whitespace-nowrap shrink-0"
+              title="Automatically lift moves over clamp envelopes to a safe Z clearance plane"
+            >
+              Auto-Avoid Clamps
+            </button>
+          )}
         </div>
       )}
 

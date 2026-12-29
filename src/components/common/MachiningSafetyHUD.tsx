@@ -148,6 +148,30 @@ export function computeMachiningSafetyStatus(
     });
   }
 
+  // 5. Tool deflection & minimum spoon wall thickness
+  if (cncResult.deflectionStatus === "high" || cncResult.thinWallStatus === "thin") {
+    autoChecks.push({
+      id: "deflection_wall",
+      label: "Deflection & Wall",
+      detail: `Tip defl. ${cncResult.toolDeflectionMm.toFixed(3)} mm · Min wall ${cncResult.minWallThicknessMm.toFixed(1)} mm`,
+      level: "hold",
+    });
+  } else if (cncResult.deflectionStatus === "caution" || cncResult.thinWallStatus === "caution") {
+    autoChecks.push({
+      id: "deflection_wall",
+      label: "Deflection & Wall",
+      detail: `Monitor chatter (${cncResult.toolDeflectionMm.toFixed(3)} mm) & wall (${cncResult.minWallThicknessMm.toFixed(1)} mm)`,
+      level: "caution",
+    });
+  } else {
+    autoChecks.push({
+      id: "deflection_wall",
+      label: "Deflection & Wall",
+      detail: `Rigid bit (${cncResult.toolDeflectionMm.toFixed(3)} mm) · Wall ${cncResult.minWallThicknessMm.toFixed(1)} mm`,
+      level: "pass",
+    });
+  }
+
   const cl = checklist ?? DEFAULT_SAFETY_CHECKLIST;
   const checklistDone = [
     cl.ppeDust,
@@ -206,47 +230,47 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/96 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_14px_40px_rgba(59,49,45,0.16)]"
-      : "bg-white/96 border border-slate-900/14 text-slate-900 shadow-[0_14px_40px_rgba(15,23,42,0.14)]"
-    : "bg-[#060d18]/94 border border-cyan-400/28 text-slate-100 shadow-[0_16px_46px_rgba(0,0,0,0.62)]";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-cyan-400/18";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_32px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-slate-100 shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
       : "text-slate-500"
-    : "text-cyan-200/65";
+    : "text-slate-300/75";
 
   const badgeTone =
     summary.readyToCut
-      ? "bg-emerald-500/18 text-emerald-500 border-emerald-500/45"
+      ? isLightStage
+        ? "bg-emerald-500/12 text-emerald-700"
+        : "bg-emerald-500/18 text-emerald-300"
       : summary.overall === "hold"
-      ? "bg-red-500/18 text-red-400 border-red-500/45"
-      : "bg-amber-500/18 text-amber-400 border-amber-500/45";
+      ? isLightStage
+        ? "bg-rose-500/12 text-rose-700"
+        : "bg-rose-500/18 text-rose-300"
+      : isLightStage
+      ? "bg-amber-500/14 text-amber-800"
+      : "bg-amber-500/18 text-amber-300";
 
   return (
     <aside
       aria-label="Machining Safety Procedures"
       className={`fixed right-3 top-[56px] z-30 w-[318px] max-w-[calc(100vw-1.5rem)] max-h-[78vh] flex flex-col rounded-xl font-mono overflow-hidden ${panelCls}`}
     >
-      <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${hairline}`}>
+      <div className="px-3.5 pt-3 pb-1.5 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {summary.overall === "hold" ? (
-            <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-500 shrink-0" />
           ) : (
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           )}
           <span className="text-[10px] font-bold uppercase tracking-[0.14em] truncate">
             Safety · {origin}
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className={`px-1.5 py-0.5 rounded border text-[8px] font-bold uppercase ${badgeTone}`}>
+          <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold uppercase ${badgeTone}`}>
             {summary.readyToCut
               ? "Ready"
               : summary.overall === "hold"
@@ -255,7 +279,7 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
           </span>
           <button
             onClick={onClose}
-            className={`p-0.5 rounded transition-colors ${isLightStage ? "hover:bg-black/8" : "hover:bg-white/12"}`}
+            className={`p-1 rounded-lg transition-colors ${isLightStage ? "hover:bg-black/[0.06]" : "hover:bg-white/12"}`}
             title="Close Safety panel"
           >
             <X className="w-3.5 h-3.5" />
@@ -263,35 +287,39 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
         </div>
       </div>
 
-      <div className="p-2.5 overflow-y-auto space-y-2.5 text-[9px]">
+      <div className="px-3.5 pb-3.5 pt-1 overflow-y-auto space-y-3 text-[9px]">
         {/* Automated Live Interlocks */}
-        <div className="space-y-1">
-          <div className={`text-[8px] uppercase font-bold ${muted}`}>
+        <div className="space-y-1.5">
+          <div className={`text-[8px] uppercase font-bold tracking-[0.1em] ${muted}`}>
             Automated Interlocks
           </div>
           {summary.autoChecks.map((item) => (
             <div
               key={item.id}
-              className={`px-2 py-1.5 rounded border flex items-start gap-2 ${hairline} ${
+              className={`px-2.5 py-1.5 rounded-lg flex items-start gap-2 ${
                 item.level === "hold"
-                  ? "bg-red-500/10"
+                  ? isLightStage
+                    ? "bg-rose-500/[0.08]"
+                    : "bg-rose-500/12"
                   : item.level === "caution"
-                  ? "bg-amber-500/10"
+                  ? isLightStage
+                    ? "bg-amber-500/[0.09]"
+                    : "bg-amber-500/12"
                   : isLightStage
-                  ? "bg-emerald-50/70"
-                  : "bg-emerald-950/24"
+                  ? "bg-emerald-500/[0.07]"
+                  : "bg-emerald-500/10"
               }`}
             >
               {item.level === "hold" ? (
-                <ShieldAlert className="w-3 h-3 text-red-400 shrink-0 mt-0.5" />
+                <ShieldAlert className="w-3 h-3 text-rose-500 shrink-0 mt-0.5" />
               ) : item.level === "caution" ? (
-                <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />
               ) : (
-                <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0 mt-0.5" />
               )}
               <div className="min-w-0">
                 <div className="font-bold leading-tight">{item.label}</div>
-                <div className={`text-[8px] leading-snug mt-0.5 ${muted}`}>
+                <div className={`text-[8.5px] leading-snug mt-0.5 font-sans ${muted}`}>
                   {item.detail}
                 </div>
               </div>
@@ -300,9 +328,9 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
         </div>
 
         {/* Operator Pre-Flight Sign-Off */}
-        <div className={`pt-2 border-t space-y-1.5 ${hairline}`}>
+        <div className="pt-1 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className={`text-[8px] uppercase font-bold ${muted}`}>
+            <span className={`text-[8px] uppercase font-bold tracking-[0.1em] ${muted}`}>
               Pre-Flight Sign-Off ({summary.checklistDone}/{summary.checklistTotal})
             </span>
             <button
@@ -317,21 +345,21 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
             return (
               <label
                 key={c.key}
-                className={`flex items-start gap-2 px-2 py-1.5 rounded border cursor-pointer transition-colors ${hairline} ${
+                className={`flex items-start gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
                   checked
                     ? isLightStage
-                      ? "bg-emerald-50/80"
-                      : "bg-emerald-950/28"
+                      ? "bg-emerald-500/[0.09]"
+                      : "bg-emerald-500/12"
                     : isLightStage
-                    ? "bg-black/[0.02] hover:bg-black/[0.04]"
-                    : "bg-white/[0.03] hover:bg-white/[0.06]"
+                    ? "bg-slate-900/[0.03] hover:bg-slate-900/[0.06]"
+                    : "bg-white/[0.04] hover:bg-white/[0.08]"
                 }`}
               >
                 <input
                   type="checkbox"
                   checked={checked}
                   onChange={() => onToggleCheck(c.key)}
-                  className="mt-0.5 accent-emerald-500"
+                  className="mt-0.5 accent-emerald-600"
                 />
                 <span className={`leading-snug ${checked ? "font-bold" : ""}`}>
                   {c.label}
@@ -343,10 +371,10 @@ export const MachiningSafetyHUD: React.FC<MachiningSafetyHUDProps> = ({
 
         <button
           onClick={onOpenMach3Verify}
-          className={`w-full py-1.5 rounded border text-[8.5px] font-bold uppercase transition-colors ${
+          className={`w-full py-2 rounded-lg text-[8.5px] font-bold uppercase transition-colors ${
             isLightStage
-              ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
-              : "bg-cyan-400/20 text-cyan-200 border-cyan-400/55 hover:bg-cyan-400/30"
+              ? "bg-slate-900 text-white hover:bg-slate-800"
+              : "bg-white/92 text-slate-950 hover:bg-white"
           }`}
         >
           Run Mach3 Collision Trace ({origin})

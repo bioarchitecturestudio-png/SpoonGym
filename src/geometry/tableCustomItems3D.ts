@@ -140,12 +140,13 @@ export function createDefaultTableSetup(
     showTelemetryHud: false,
     showCrossSectionHud: false,
     shadeInactiveStocks: true,
+    snapToGrid: true,
     crossSectionT: 0.24,
     safetyChecklist: { ...DEFAULT_SAFETY_CHECKLIST },
     stocks: [
       {
         id: "stock_primary",
-        name: "Primary Billet A",
+        name: "Primary Lab Billet",
         woodId,
         lengthMm: L,
         widthMm: W,
@@ -169,58 +170,41 @@ export function createDefaultTableSetup(
           dustCollectorOn: true,
         },
       },
-      {
-        id: "stock_spare_1",
-        name: "Fine Maple Blank",
-        woodId: woodId === "wood_maple" ? "wood_walnut" : "wood_maple",
-        lengthMm: Math.round(L * 0.92),
-        widthMm: Math.round(W * 0.9),
-        thicknessMm: Math.max(20, T - 4),
-        offsetX: -12,
-        offsetZ: -(W * 1.45 + 36),
-        rotationDeg: 0,
-        isActive: false,
-        visible: true,
-        originCode: "G55",
-        clampStyle: "low_profile",
-        machining: {
-          machineId: "prosumer_leadscrew",
-          toolType: "tapered_ball",
-          toolDiameterMm: 3.175,
-          flutes: 2,
-          rpm: 18000,
-          feedMmMin: 1400,
-          stepoverPct: 8,
-          passDepthMm: 1.5,
-          dustCollectorOn: true,
-        },
-      },
     ],
     tools: [
       {
         id: "tool_caliper",
         name: "Vernier Caliper",
         kind: "caliper",
-        offsetX: -52,
-        offsetZ: W * 0.95 + 52,
-        rotationDeg: 8,
+        offsetX: -68,
+        offsetZ: W * 0.85 + 54,
+        rotationDeg: 6,
         visible: true,
       },
       {
         id: "tool_sloyd",
         name: "Sloyd Carving Knife",
         kind: "carving_knife",
-        offsetX: 98,
+        offsetX: 88,
         offsetZ: W * 0.85 + 48,
-        rotationDeg: -22,
+        rotationDeg: -18,
         visible: true,
       },
       {
         id: "tool_bits",
         name: "Ball-Nose Mill Set",
         kind: "ball_nose",
-        offsetX: L * 0.5 + 56,
-        offsetZ: -28,
+        offsetX: L * 0.5 + 58,
+        offsetZ: -26,
+        rotationDeg: 0,
+        visible: true,
+      },
+      {
+        id: "tool_vbit",
+        name: "V-Bit Engraving Set",
+        kind: "v_bit",
+        offsetX: L * 0.5 + 58,
+        offsetZ: 28,
         rotationDeg: 0,
         visible: true,
       },
@@ -230,28 +214,69 @@ export function createDefaultTableSetup(
         kind: "dowel_jig",
         offsetX: -(L * 0.5 + 58),
         offsetZ: -18,
-        rotationDeg: 6,
+        rotationDeg: 4,
+        visible: true,
+      },
+      {
+        id: "tool_hook",
+        name: "Hook Knife",
+        kind: "hook_knife",
+        offsetX: -(L * 0.5 + 54),
+        offsetZ: 34,
+        rotationDeg: 14,
         visible: true,
       },
       {
         id: "tool_square",
         name: "Machinist Square",
         kind: "square",
-        offsetX: L * 0.42,
-        offsetZ: -(W * 1.2 + 54),
-        rotationDeg: 174,
+        offsetX: L * 0.38,
+        offsetZ: -(W * 0.9 + 58),
+        rotationDeg: 176,
         visible: true,
       },
       {
         id: "tool_compass",
         name: "Brass Compass",
         kind: "brass_compass",
-        offsetX: -(L * 0.42),
-        offsetZ: -(W * 1.22 + 54),
+        offsetX: -(L * 0.38),
+        offsetZ: -(W * 0.9 + 58),
         rotationDeg: -14,
         visible: true,
       },
     ],
+  };
+}
+
+/**
+ * Ensures any persisted or historical TableSetupConfig always operates as a
+ * single centered stock lab equipped with the bench toolset.
+ */
+export function normalizeSingleStockTableSetup(
+  setup: TableSetupConfig | undefined,
+  params: DesignParameters,
+  woodId: string = "wood_walnut"
+): TableSetupConfig {
+  const defaults = createDefaultTableSetup(params, woodId);
+  if (!setup) return defaults;
+  const primary =
+    setup.stocks.find((s) => s.isActive) ??
+    setup.stocks[0] ??
+    defaults.stocks[0];
+  const singleStock: CustomStockItem = {
+    ...primary,
+    offsetX: 0,
+    offsetZ: 0,
+    rotationDeg: 0,
+    isActive: true,
+    visible: true,
+    originCode: "G54",
+  };
+  return {
+    ...defaults,
+    ...setup,
+    stocks: [singleStock],
+    tools: setup.tools && setup.tools.length > 0 ? setup.tools : defaults.tools,
   };
 }
 
@@ -277,7 +302,60 @@ export function disposeObjectTree(root: THREE.Object3D): void {
 }
 
 /**
- * Creates a crisp minimal floating coordinate plate sprite (e.g. "G54 · ACTIVE" or "G55").
+ * Adds a true physical multi-thickness ink border ("calidades de línea") on the XZ plane
+ * using thin ribbon bars so heavy primary lines genuinely read thicker than secondary lines
+ * on every WebGL GPU (bypassing the WebGL 1px lineWidth cap).
+ */
+function addMultiWeightRectFrame(
+  parent: THREE.Object3D,
+  w: number,
+  d: number,
+  y: number,
+  primaryHex: number,
+  secondaryHex: number,
+  primaryWidth: number,
+  overrunMm: number,
+  primaryOpacity: number,
+  secondaryOpacity: number,
+  tagAsInteractive = false
+): void {
+  const pMat = new THREE.MeshBasicMaterial({
+    color: primaryHex,
+    transparent: true,
+    opacity: primaryOpacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const totalW = w;
+  const totalD = d;
+
+  const hBarGeo = new THREE.BoxGeometry(totalW, 0.5, primaryWidth);
+  const vBarGeo = new THREE.BoxGeometry(primaryWidth, 0.5, totalD);
+
+  const nBar = new THREE.Mesh(hBarGeo, pMat);
+  nBar.position.set(0, y, -d * 0.5);
+  const sBar = new THREE.Mesh(hBarGeo, pMat);
+  sBar.position.set(0, y, d * 0.5);
+  const wBar = new THREE.Mesh(vBarGeo, pMat);
+  wBar.position.set(-w * 0.5, y, 0);
+  const eBar = new THREE.Mesh(vBarGeo, pMat);
+  eBar.position.set(w * 0.5, y, 0);
+
+  if (tagAsInteractive) {
+    for (const bar of [nBar, sBar, wBar, eBar]) {
+      bar.name = "interactive_ink_bar";
+    }
+  }
+  parent.add(nBar, sBar, wBar, eBar);
+  void secondaryHex;
+  void overrunMm;
+  void secondaryOpacity;
+}
+
+/**
+ * Creates a crisp architectural section-tag plate sprite (double-ruled ink border + datum triangle).
  */
 function makeOriginBadgeSprite(
   text: string,
@@ -287,43 +365,46 @@ function makeOriginBadgeSprite(
 ): THREE.Sprite {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
-  canvas.height = 64;
+  canvas.height = 68;
   const ctx = canvas.getContext("2d");
   if (ctx) {
     const accentStr = `#${accentHex.toString(16).padStart(6, "0")}`;
+    const inkStroke = isLightStage ? "#16110e" : "#e2e8f0";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Sleek chamfered badge pill
     const bg = active
       ? isLightStage
-        ? "rgba(15,23,42,0.92)"
-        : "rgba(6,18,32,0.92)"
+        ? "#181310"
+        : "#061526"
       : isLightStage
-      ? "rgba(241,245,249,0.78)"
-      : "rgba(15,23,42,0.68)";
+      ? "rgba(248, 244, 239, 0.92)"
+      : "rgba(15, 23, 42, 0.82)";
+
+    // Single clean minimal plate tag (no inner double-rule or corner overrun ticks)
     ctx.fillStyle = bg;
-    ctx.strokeStyle = active
-      ? accentStr
-      : isLightStage
-      ? "rgba(100,116,139,0.45)"
-      : "rgba(148,163,184,0.35)";
-    ctx.lineWidth = active ? 3.5 : 2;
+    ctx.strokeStyle = active ? inkStroke : isLightStage ? "rgba(43,34,30,0.28)" : "rgba(148,163,184,0.4)";
+    ctx.lineWidth = active ? 2.0 : 1.25;
     ctx.beginPath();
-    ctx.roundRect(12, 10, 232, 44, 10);
+    ctx.roundRect(14, 12, 228, 42, 6);
     ctx.fill();
     ctx.stroke();
 
+    if (active) {
+      ctx.fillStyle = accentStr;
+      ctx.beginPath();
+      ctx.arc(32, 33, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = active
-      ? isLightStage
-        ? "#e0f2fe"
-        : accentStr
+      ? "#faf8f5"
       : isLightStage
-      ? "#475569"
-      : "#94a3b8";
-    ctx.font = "bold 24px monospace";
+      ? "#1c1613"
+      : "#cbd5e1";
+    ctx.font = "bold 22px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(text, 128, 33);
+    ctx.fillText(text, active ? 136 : 128, 34);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
@@ -331,10 +412,10 @@ function makeOriginBadgeSprite(
     map: tex,
     transparent: true,
     depthTest: false,
-    opacity: active ? 0.96 : 0.62,
+    opacity: active ? 0.98 : 0.78,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(active ? 54 : 44, active ? 13.5 : 11, 1);
+  sprite.scale.set(active ? 56 : 46, active ? 14.8 : 12.2, 1);
   sprite.renderOrder = 6;
   return sprite;
 }
@@ -414,32 +495,89 @@ function buildStockClamps(
   const footGeo = new THREE.BoxGeometry(7.2, Math.max(8, t + 2), 7.2);
   const boltGeo = new THREE.CylinderGeometry(2.0, 2.0, 3.0, 12);
 
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const cx = sx * (hw + 1);
-      const cz = sz * (hd + 1);
-      const cGrp = new THREE.Group();
-      cGrp.position.set(cx, s.clampStyle === "low_profile" ? 1.8 : t + 1.5, cz);
+  // Order matches getStockClampBoxes: 0=FL(-1,-1), 1=FR(1,-1), 2=BL(-1,1), 3=BR(1,1)
+  const cornerOrder: Array<[number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
 
-      const bar = new THREE.Mesh(barGeo, clampMat);
-      bar.position.set(sx * 3.5, 0, sz * 1.4);
-      cGrp.add(bar);
+  cornerOrder.forEach(([sx, sz], clampId) => {
+    const cx = sx * (hw + 1);
+    const cz = sz * (hd + 1);
+    const cGrp = new THREE.Group();
+    cGrp.name = `stock_clamp_${s.id}_${clampId}`;
+    cGrp.position.set(cx, s.clampStyle === "low_profile" ? 1.8 : t + 1.5, cz);
 
-      if (s.clampStyle === "corner_l") {
-        const foot = new THREE.Mesh(footGeo, clampMat);
-        foot.position.set(sx * 9.0, -t * 0.5 - 0.3, sz * 1.4);
-        cGrp.add(foot);
-        const bolt = new THREE.Mesh(boltGeo, boltMat);
-        bolt.position.set(sx * 9.0, 3.0, sz * 1.4);
-        cGrp.add(bolt);
-      } else {
-        const bolt = new THREE.Mesh(boltGeo, boltMat);
-        bolt.position.set(sx * 5.2, 2.2, sz * 1.4);
-        cGrp.add(bolt);
-      }
-      grp.add(cGrp);
+    const mat = s.isActive ? clampMat.clone() : clampMat;
+    if (s.isActive) {
+      mat.userData.baseColor = clampMat.color.getHex();
+      mat.userData.clampId = clampId;
     }
-  }
+
+    const bar = new THREE.Mesh(barGeo, mat);
+    bar.position.set(sx * 3.5, 0, sz * 1.4);
+    bar.userData.isStockClampMesh = true;
+    bar.userData.clampStockId = s.id;
+    bar.userData.clampId = clampId;
+    cGrp.add(bar);
+
+    if (s.clampStyle === "corner_l") {
+      const foot = new THREE.Mesh(footGeo, mat);
+      foot.position.set(sx * 9.0, -t * 0.5 - 0.3, sz * 1.4);
+      foot.userData.isStockClampMesh = true;
+      foot.userData.clampStockId = s.id;
+      foot.userData.clampId = clampId;
+      cGrp.add(foot);
+      const bolt = new THREE.Mesh(boltGeo, boltMat);
+      bolt.position.set(sx * 9.0, 3.0, sz * 1.4);
+      cGrp.add(bolt);
+    } else {
+      const bolt = new THREE.Mesh(boltGeo, boltMat);
+      bolt.position.set(sx * 5.2, 2.2, sz * 1.4);
+      cGrp.add(bolt);
+    }
+
+    // Translucent collision boundary cage (hidden unless intersected or near!)
+    if (s.isActive) {
+      const zW = s.clampStyle === "low_profile" ? 14 : 22;
+      const zH = s.clampStyle === "low_profile" ? 6.5 : Math.max(10, t + 6);
+      const zD = s.clampStyle === "low_profile" ? 10 : 12;
+      const zGeo = new THREE.BoxGeometry(zW, zH, zD);
+      const zMat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+      });
+      const zMesh = new THREE.Mesh(zGeo, zMat);
+      zMesh.name = "clamp_collision_zone";
+      zMesh.visible = false;
+      zMesh.position.set(
+        sx * 5.5,
+        s.clampStyle === "low_profile" ? 1.2 : -t * 0.5 + 1.8,
+        sz * 1.4
+      );
+      zMesh.userData.clampStockId = s.id;
+      zMesh.userData.clampId = clampId;
+
+      const zEdge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(zGeo),
+        new THREE.LineBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.92 })
+      );
+      zEdge.position.copy(zMesh.position);
+      zEdge.name = "clamp_collision_edge";
+      zEdge.visible = false;
+      zEdge.userData.clampStockId = s.id;
+      zEdge.userData.clampId = clampId;
+
+      cGrp.add(zMesh);
+      cGrp.add(zEdge);
+    }
+
+    grp.add(cGrp);
+  });
 }
 
 function buildToolMesh(
@@ -449,7 +587,9 @@ function buildToolMesh(
   walnutMat: THREE.MeshStandardMaterial,
   brassMat: THREE.MeshStandardMaterial,
   accentMat: THREE.MeshBasicMaterial,
-  accentHex: number
+  accentHex: number,
+  inkHex: number,
+  isLightStage: boolean
 ): THREE.Group {
   const g = new THREE.Group();
   g.name = `table_tool_${tool.id}`;
@@ -600,20 +740,20 @@ function buildToolMesh(
     }
   }
 
-  // Subtle base hover/dock frame + generous invisible hit-box so slender tools are easy to click
-  const padGeo = new THREE.PlaneGeometry(padW, padD);
-  padGeo.rotateX(-Math.PI / 2);
-  const padEdges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(padGeo),
-    new THREE.LineBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: 0.22,
-    })
+  // Subtle single resting outline pad that brightens on hover
+  addMultiWeightRectFrame(
+    g,
+    padW,
+    padD,
+    0.35,
+    inkHex,
+    accentHex,
+    0.34,
+    0,
+    isLightStage ? 0.14 : 0.18,
+    0,
+    true
   );
-  padEdges.name = "interactive_outline";
-  padEdges.position.y = 0.45;
-  g.add(padEdges);
 
   const hitBox = new THREE.Mesh(
     new THREE.BoxGeometry(padW, 18, padD),
@@ -621,7 +761,6 @@ function buildToolMesh(
   );
   hitBox.position.y = 9;
   g.add(hitBox);
-  padGeo.dispose();
 
   const meta = getToolActionMeta(tool.kind);
   g.position.set(tool.offsetX, 0, tool.offsetZ);
@@ -649,13 +788,105 @@ export function applyTableHoverHighlight(
 ): void {
   if (!root) return;
   root.traverse((obj) => {
-    if (obj.name !== "interactive_outline") return;
-    const line = obj as THREE.LineSegments;
-    const mat = line.material as THREE.LineBasicMaterial | undefined;
-    if (!mat) return;
-    const isHit = hoveredEntityKey !== null && obj.userData.entityKey === hoveredEntityKey;
-    const isActiveStock = obj.userData.isActiveStock === true;
-    mat.opacity = isHit ? 0.96 : isActiveStock ? 0.72 : 0.22;
+    if (obj.name === "interactive_outline") {
+      const line = obj as THREE.LineSegments;
+      const mat = line.material as THREE.LineBasicMaterial | undefined;
+      if (!mat) return;
+      const isHit = hoveredEntityKey !== null && obj.userData.entityKey === hoveredEntityKey;
+      const isActiveStock = obj.userData.isActiveStock === true;
+      mat.opacity = isHit ? 1.0 : isActiveStock ? 0.92 : 0.56;
+    } else if (obj.name === "interactive_ink_bar") {
+      const mesh = obj as THREE.Mesh;
+      const mat = mesh.material as THREE.MeshBasicMaterial | undefined;
+      if (!mat) return;
+      const isHit = hoveredEntityKey !== null && obj.userData.entityKey === hoveredEntityKey;
+      const isActiveStock = obj.userData.isActiveStock === true;
+      mat.opacity = isHit ? 0.92 : isActiveStock ? 0.72 : 0.14;
+    }
+  });
+}
+
+/**
+ * Slides a stock or virtual tool group directly on the table plane without rebuilding geometry.
+ */
+export function setTableItemLocalPosition(
+  root: THREE.Object3D | null,
+  entityType: "stock" | "tool",
+  id: string,
+  offsetX: number,
+  offsetZ: number
+): void {
+  if (!root) return;
+  const targetName = entityType === "stock" ? `table_stock_${id}` : `table_tool_${id}`;
+  const found = root.getObjectByName(targetName);
+  if (found) {
+    found.position.x = offsetX;
+    found.position.z = offsetZ;
+  }
+}
+
+/**
+ * Updates real-time visual collision tinting and translucent alert boundary cages
+ * on the active stock's physical table clamps with zero geometry rebuilds.
+ */
+export function applyTableClampCollisionVisuals(
+  root: THREE.Object3D | null,
+  activeStockId: string | null,
+  collidingClampIds: number[],
+  liveClampState: { clampId: number; state: "intersect" | "near" } | null,
+  enabled: boolean
+): void {
+  if (!root) return;
+  const hitSet = new Set(enabled ? collidingClampIds : []);
+
+  root.traverse((obj) => {
+    const ud = obj.userData;
+    if (ud?.isStockClampMesh && ud.clampStockId === activeStockId) {
+      const mat = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (!mat) return;
+      const cid = ud.clampId as number;
+      const isLiveHit = enabled && liveClampState?.state === "intersect" && liveClampState.clampId === cid;
+      const isLiveNear = enabled && liveClampState?.state === "near" && liveClampState.clampId === cid;
+      const isHit = hitSet.has(cid);
+      const baseColor = (mat.userData?.baseColor as number | undefined) ?? 0x334155;
+
+      if (isLiveHit) {
+        mat.color.setHex(0xff2e2e);
+        mat.emissive.setHex(0xb91c1c);
+        mat.emissiveIntensity = 0.9;
+      } else if (isHit) {
+        mat.color.setHex(0xdc2626);
+        mat.emissive.setHex(0x7f1d1d);
+        mat.emissiveIntensity = 0.55;
+      } else if (isLiveNear) {
+        mat.color.setHex(0xf59e0b);
+        mat.emissive.setHex(0x78350f);
+        mat.emissiveIntensity = 0.45;
+      } else {
+        mat.color.setHex(baseColor);
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    } else if (
+      (obj.name === "clamp_collision_zone" || obj.name === "clamp_collision_edge") &&
+      ud?.clampStockId === activeStockId
+    ) {
+      const cid = ud.clampId as number;
+      const isLiveHit = enabled && liveClampState?.state === "intersect" && liveClampState.clampId === cid;
+      const isLiveNear = enabled && liveClampState?.state === "near" && liveClampState.clampId === cid;
+      const isHit = hitSet.has(cid);
+      obj.visible = isLiveHit || isHit || isLiveNear;
+      if (obj.visible) {
+        const mat = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial | THREE.LineBasicMaterial;
+        const colorHex = isLiveHit || isHit ? 0xef4444 : 0xf59e0b;
+        mat.color.setHex(colorHex);
+        if (obj.name === "clamp_collision_zone") {
+          mat.opacity = isLiveHit ? 0.34 : isHit ? 0.2 : 0.14;
+        } else {
+          mat.opacity = isLiveHit ? 1.0 : 0.85;
+        }
+      }
+    }
   });
 }
 
@@ -723,77 +954,94 @@ export function createTableCustomItemsGroup(
     metalness: 0.88,
   });
 
-  // 1. Sci-Fi Cockpit Precision Bed Frame (T-slots, perimeter rail, glowing telemetry corners)
+  const inkHex = isLightStage ? (isWarmMineral ? 0x1c1310 : 0x0f172a) : 0xe2e8f0;
+
+  // 1. Architectural Ink Drafting Bed Frame (double-line T-slots, heavy ink perimeter bars, corner overruns)
   if (tableSetup.showCockpitGrid) {
     const bedW = 460;
     const bedD = 300;
 
-    const slotCount = 7;
+    // Pure white matte cotton-paper drafting sheet inside the table bed (no grid lines)
+    if (isLightStage) {
+      const sheetCanvas = document.createElement("canvas");
+      sheetCanvas.width = 512;
+      sheetCanvas.height = 512;
+      const sctx = sheetCanvas.getContext("2d")!;
+      sctx.fillStyle = isAtelier ? "#fbf9f5" : "#fcfdff";
+      sctx.fillRect(0, 0, 512, 512);
+      // Soft matte cotton-rag tooth specks only
+      for (let i = 0; i < 2000; i++) {
+        const px = (i * 173.7 + (i % 11) * 37.3) % 512;
+        const py = (i * 293.1 + (i % 17) * 19.7) % 512;
+        sctx.fillStyle = i % 3 === 0 ? "rgba(255,255,255,0.28)" : "rgba(78,64,54,0.026)";
+        sctx.fillRect(px, py, 1.6, 1.3);
+      }
+      const sheetTex = new THREE.CanvasTexture(sheetCanvas);
+      sheetTex.colorSpace = THREE.SRGBColorSpace;
+      sheetTex.wrapS = THREE.RepeatWrapping;
+      sheetTex.wrapT = THREE.RepeatWrapping;
+      sheetTex.repeat.set(1.5, 1.0);
+      sheetTex.anisotropy = 4;
+
+      const sheetGeo = new THREE.PlaneGeometry(bedW - 2, bedD - 2);
+      sheetGeo.rotateX(-Math.PI / 2);
+      const sheetMat = new THREE.MeshStandardMaterial({
+        map: sheetTex,
+        color: 0xffffff,
+        roughness: 0.98,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.84,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const sheetMesh = new THREE.Mesh(sheetGeo, sheetMat);
+      sheetMesh.position.y = 0.12;
+      sheetMesh.receiveShadow = true;
+      root.add(sheetMesh);
+    }
+
+    // Single clean outer bed border
+    addMultiWeightRectFrame(
+      root,
+      bedW,
+      bedD,
+      0.55,
+      inkHex,
+      accentHex,
+      0.52,
+      0,
+      isLightStage ? 0.44 : 0.36,
+      0
+    );
+
+    // Subtle minimal T-slot rails (no double-edge wireframes)
+    const slotCount = 5;
     const slotMat = new THREE.MeshStandardMaterial({
       color: isCockpit
         ? isLightStage
           ? 0x94a3b8
-          : 0x1e293b
+          : 0x334155
         : isAtelier
-        ? 0x8f7d6e
+        ? 0x8f7f73
         : 0x475569,
-      roughness: 0.45,
-      metalness: 0.72,
+      roughness: 0.88,
+      metalness: isLightStage ? 0.06 : 0.45,
       transparent: true,
-      opacity: isLightStage ? 0.38 : 0.58,
+      opacity: isLightStage ? 0.22 : 0.52,
     });
-    const slotGeo = new THREE.BoxGeometry(bedW - 20, 0.9, 2.6);
+    const slotGeo = new THREE.BoxGeometry(bedW - 24, 0.55, 1.8);
     for (let i = 0; i < slotCount; i++) {
-      const z = -bedD * 0.42 + (i / (slotCount - 1)) * bedD * 0.84;
+      const z = -bedD * 0.4 + (i / (slotCount - 1)) * bedD * 0.8;
       const bar = new THREE.Mesh(slotGeo, slotMat);
-      bar.position.set(0, 0.45, z);
+      bar.position.set(0, 0.35, z);
       root.add(bar);
     }
-
-    const framePts = [
-      new THREE.Vector3(-bedW * 0.5, 0.8, -bedD * 0.5),
-      new THREE.Vector3(bedW * 0.5, 0.8, -bedD * 0.5),
-      new THREE.Vector3(bedW * 0.5, 0.8, bedD * 0.5),
-      new THREE.Vector3(-bedW * 0.5, 0.8, bedD * 0.5),
-      new THREE.Vector3(-bedW * 0.5, 0.8, -bedD * 0.5),
-    ];
-    const frameGeo = new THREE.BufferGeometry().setFromPoints(framePts);
-    const frameLineMat = new THREE.LineBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: isLightStage ? 0.38 : 0.56,
-    });
-    root.add(new THREE.Line(frameGeo, frameLineMat));
-
-    const armLong = new THREE.BoxGeometry(28, 1.8, 3.6);
-    const armShort = new THREE.BoxGeometry(3.6, 1.8, 28);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const b1 = new THREE.Mesh(armLong, darkMat);
-        b1.position.set(sx * (bedW * 0.5 - 14), 0.9, sz * (bedD * 0.5));
-        root.add(b1);
-        const b2 = new THREE.Mesh(armShort, darkMat);
-        b2.position.set(sx * (bedW * 0.5), 0.9, sz * (bedD * 0.5 - 14));
-        root.add(b2);
-        const glow = new THREE.Mesh(new THREE.BoxGeometry(10, 0.6, 1.2), accentMat);
-        glow.position.set(sx * (bedW * 0.5 - 8), 1.95, sz * (bedD * 0.5));
-        root.add(glow);
-      }
-    }
-
-    const tickPts: number[] = [];
-    for (let x = -bedW * 0.45; x <= bedW * 0.45; x += 10) {
-      const major = Math.abs(Math.round(x)) % 50 === 0;
-      const len = major ? 7 : 3.2;
-      tickPts.push(x, 0.95, bedD * 0.5, x, 0.95, bedD * 0.5 - len);
-      tickPts.push(x, 0.95, -bedD * 0.5, x, 0.95, -bedD * 0.5 + len);
-    }
-    const tickGeo = new THREE.BufferGeometry();
-    tickGeo.setAttribute("position", new THREE.Float32BufferAttribute(tickPts, 3));
-    root.add(new THREE.LineSegments(tickGeo, frameLineMat));
   }
 
-  // 2. Origin Array of Custom Wood Stocks (clickable, shade inactive, hideable)
+  // 2. Origin Array of Custom Wood Stocks (architectural section hatch, bold ink borders, clickable)
   const shadeInactive = tableSetup.shadeInactiveStocks !== false;
   tableSetup.stocks.forEach((s, idx) => {
     if (s.visible === false) return;
@@ -807,24 +1055,25 @@ export function createTableCustomItemsGroup(
     const rawHex = WOOD_HEX[s.woodId] ?? 0x7c5c43;
     const baseColor = new THREE.Color(rawHex);
     if (!s.isActive && shadeInactive) {
-      baseColor.lerp(new THREE.Color(isLightStage ? 0x64748b : 0x0f172a), 0.62);
+      baseColor.lerp(new THREE.Color(isLightStage ? 0x9c8e84 : 0x1e293b), 0.52);
     }
 
+    // Clean flat matte stock block (no noisy hatch pattern clutter)
     const stockGeo = new THREE.BoxGeometry(s.lengthMm, s.thicknessMm, s.widthMm);
     const stockMat = new THREE.MeshStandardMaterial({
-      color: baseColor,
-      roughness: s.isActive ? 0.68 : 0.88,
-      metalness: 0.04,
+      color: s.isActive ? baseColor : baseColor,
+      roughness: s.isActive ? 0.92 : 0.97,
+      metalness: 0.0,
       transparent: true,
       opacity: s.isActive
         ? isLightStage
-          ? 0.14
-          : 0.16
+          ? 0.08
+          : 0.14
         : shadeInactive
         ? isLightStage
           ? 0.34
-          : 0.30
-        : 0.86,
+          : 0.36
+        : 0.78,
       depthWrite: !s.isActive && !shadeInactive,
     });
     const stockMesh = new THREE.Mesh(stockGeo, stockMat);
@@ -833,56 +1082,63 @@ export function createTableCustomItemsGroup(
     stockMesh.castShadow = false;
     sGrp.add(stockMesh);
 
+    // Single clean stock volume edge
     const edgesGeo = new THREE.EdgesGeometry(stockGeo);
     const edgesMat = new THREE.LineBasicMaterial({
-      color: s.isActive ? accentHex : isLightStage ? 0x64748b : 0x475569,
+      color: s.isActive ? inkHex : isLightStage ? 0x5c4f49 : 0x64748b,
       transparent: true,
-      opacity: s.isActive ? 0.86 : shadeInactive ? 0.28 : 0.52,
+      opacity: s.isActive ? 0.48 : shadeInactive ? 0.22 : 0.4,
     });
     const edges = new THREE.LineSegments(edgesGeo, edgesMat);
     edges.name = "interactive_outline";
     edges.position.y = s.thicknessMm * 0.5;
     sGrp.add(edges);
 
-    // Active datum halo ring
-    if (s.isActive) {
-      const haloGeo = new THREE.PlaneGeometry(s.lengthMm + 16, s.widthMm + 16);
-      haloGeo.rotateX(-Math.PI / 2);
-      const haloEdges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(haloGeo),
-        new THREE.LineBasicMaterial({
-          color: accentHex,
-          transparent: true,
-          opacity: 0.52,
-        })
-      );
-      haloEdges.position.y = 0.65;
-      sGrp.add(haloEdges);
-      haloGeo.dispose();
-    }
+    // Single crisp floor footprint border on active stock only
+    addMultiWeightRectFrame(
+      sGrp,
+      s.lengthMm + 6,
+      s.widthMm + 6,
+      0.7,
+      s.isActive ? inkHex : isLightStage ? 0x5c4f49 : 0x475569,
+      accentHex,
+      s.isActive ? 0.48 : 0.28,
+      0,
+      s.isActive ? 0.54 : 0.14,
+      0,
+      true
+    );
 
-    // Work-offset origin triad (bottom-left datum corner) + badge sprite
-    const triad = buildOriginTriad(s.isActive ? 22 : 14, s.isActive);
+    // Work-offset origin triad (bottom-left datum corner) + minimal tag
+    const triad = buildOriginTriad(s.isActive ? 20 : 12, s.isActive);
     triad.position.set(-s.lengthMm * 0.5, s.thicknessMm + 0.6, s.widthMm * 0.5);
     sGrp.add(triad);
 
+    const isLocked = Boolean(s.locked || tableSetup.lockStocksAndClamps);
+    const badgeLabel = s.isActive
+      ? `${originCode} · ACTIVE${isLocked ? " · LOCKED" : ""}`
+      : isLocked
+      ? `${originCode} · LOCKED`
+      : originCode;
     const badge = makeOriginBadgeSprite(
-      s.isActive ? `${originCode} · ACTIVE` : originCode,
+      badgeLabel,
       s.isActive,
       isLightStage,
       accentHex
     );
-    badge.position.set(-s.lengthMm * 0.5 + 16, s.thicknessMm + 11, s.widthMm * 0.5 + 2);
+    badge.position.set(-s.lengthMm * 0.5 + 16, s.thicknessMm + 11.5, s.widthMm * 0.5 + 2);
     sGrp.add(badge);
 
-    // Clamps (shaded on inactive stocks)
+    // Clean solid clamps (no noisy crease wireframes)
+    const clampContainer = new THREE.Group();
     buildStockClamps(
-      sGrp,
+      clampContainer,
       s,
       s.isActive || !shadeInactive ? clampMat : dimClampMat,
       brassMat,
       accentMat
     );
+    sGrp.add(clampContainer);
 
     const bitSummary = s.machining
       ? `${s.machining.toolDiameterMm}mm ${s.machining.toolType.replace("_", " ")}`
@@ -892,8 +1148,11 @@ export function createTableCustomItemsGroup(
       entityKey: `stock:${s.id}`,
       stockId: s.id,
       isActiveStock: s.isActive,
-      label: `${originCode} · ${s.name}`,
-      actionHint: s.isActive
+      isLocked,
+      label: `${originCode} · ${s.name}${isLocked ? " (Locked)" : ""}`,
+      actionHint: isLocked
+        ? "Stock & clamps locked · Unlock to reposition"
+        : s.isActive
         ? `Active stock (${bitSummary})`
         : `Click to activate ${originCode} · ${bitSummary}`,
     });
@@ -905,7 +1164,17 @@ export function createTableCustomItemsGroup(
   for (const t of tableSetup.tools) {
     if (!t.visible) continue;
     root.add(
-      buildToolMesh(t, steelMat, darkMat, walnutMat, brassMat, accentMat, accentHex)
+      buildToolMesh(
+        t,
+        steelMat,
+        darkMat,
+        walnutMat,
+        brassMat,
+        accentMat,
+        accentHex,
+        inkHex,
+        isLightStage
+      )
     );
   }
 

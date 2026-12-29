@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import {
+  CockpitFocusPreset,
   DesignState,
   GrowthExpansionZone,
   PatternVisualStyle,
@@ -34,6 +35,8 @@ import {
 import {
   createAcrylicGhostOverlayMaterial,
   createHyperWhiteShellMaterial,
+  createInkOutlineHullMaterial,
+  getOpticalInkHex,
   updateOpticalMaterialUniforms,
 } from "../../shaders/hyperWhiteShaders";
 import { createGhostedCutter3DGroup } from "../../geometry/spoonConcavity";
@@ -48,6 +51,10 @@ import {
   updateVirtualWoodcraftStage,
   VirtualWoodcraftStageHandles,
 } from "../../geometry/virtualWoodcraftStage";
+import { FloatingSpecSheetHUD } from "../common/FloatingSpecSheetHUD";
+import { EngravingInserterHUD } from "../common/EngravingInserterHUD";
+import { BatchArrayAuditModal } from "../modals/BatchArrayAuditModal";
+import { buildEngraving3DGroup } from "../../geometry/engravingPlaneEngine";
 import {
   computeWoodcraftContextInsights,
   DEFAULT_WORKSHOP_ENV,
@@ -64,6 +71,7 @@ import {
 import {
   computeStressSimulation,
   DEFAULT_STRESS_CONFIG,
+  getStressRampCssGradient,
   StressColorRamp,
   StressLoadPos,
   StressMetricMode,
@@ -74,6 +82,10 @@ import {
   createStressHeatmapMaterial,
   createStressOverlays3DGroup,
 } from "../../geometry/stressHeatmap3D";
+import {
+  createHankinsonWoodStressOverlayMesh,
+  updateHankinsonWoodStressUniforms,
+} from "../../geometry/hankinsonWoodStressOverlay3D";
 import { SectionBendingAnalyticsHUD } from "../common/SectionBendingAnalyticsHUD";
 import {
   computeStructuralOptimization,
@@ -104,6 +116,8 @@ import {
 } from "../../export/mesh3DExportEngine";
 import { Export3DShopPackModal } from "../common/Export3DShopPackModal";
 import { WhatsNewModal } from "../common/WhatsNewModal";
+import { QuickWalkthroughModal } from "../common/QuickWalkthroughModal";
+import { resolveStudioShortcut } from "../../utils/studioShortcuts";
 import { GoldenRatioLogo } from "../common/GoldenRatioLogo";
 import { sanitizePlainText } from "../../utils/securitySanitizer";
 import { createTopoMeshOverlayGroup } from "../../geometry/topoMeshOverlay3D";
@@ -120,6 +134,7 @@ import {
   GcodeOriginMode,
   GcodePassVisibility,
   GcodePostProcessor,
+  GcodeProgram,
   GcodeSequence,
 } from "../../analysis/gcodeToolpathEngine";
 import {
@@ -131,11 +146,14 @@ import {
 } from "../../geometry/gcodePreview3D";
 import {
   applyFeedOverrideToProgram,
+  autoAvoidClampCollisions,
+  checkActiveMoveClampCollision,
   GcodeCollisionEvent,
   parseExternalGcodeFile,
   runGcodeCollisionCheck,
 } from "../../analysis/gcodeVerificationEngine";
 import { GcodePreviewOverlayHUD } from "../common/GcodePreviewOverlayHUD";
+import { BatchGcodeExportModal } from "../common/BatchGcodeExportModal";
 import { Mach3DroCard } from "../common/Mach3DroCard";
 import {
   applyCuttingStockStyle,
@@ -159,12 +177,15 @@ import {
   ProjectedAnnotation,
 } from "../common/Annotations3DOverlay";
 import {
+  applyTableClampCollisionVisuals,
   applyTableHoverHighlight,
   createDefaultTableSetup,
   createTableCustomItemsGroup,
   DEFAULT_SAFETY_CHECKLIST,
   disposeObjectTree,
   getToolActionMeta,
+  normalizeSingleStockTableSetup,
+  setTableItemLocalPosition,
 } from "../../geometry/tableCustomItems3D";
 import { SpoonCockpitTelemetryHUD } from "../common/SpoonCockpitTelemetryHUD";
 import { PermanentCrossSectionHUD } from "../common/PermanentCrossSectionHUD";
@@ -173,9 +194,11 @@ import {
   computeMachiningSafetyStatus,
   MachiningSafetyHUD,
 } from "../common/MachiningSafetyHUD";
+import { SafetyGateModal } from "../common/SafetyGateModal";
 import {
   Move,
   Scissors,
+  ShieldAlert,
   SlidersHorizontal,
   Dices,
   Plus,
@@ -193,6 +216,8 @@ import {
   Grid3x3,
   Minus,
   Sparkles,
+  Lock,
+  Unlock,
 } from "lucide-react";
 
 interface ThreeDStudioViewportProps {
@@ -255,7 +280,17 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     updateSurfacePattern,
     randomizePatternSeed,
     updateParametersBatch,
+    updateHandleCustomization,
+    isEngravingHudOpen,
+    setEngravingHudOpen,
+    setBatchModalOpen,
+    batchQueue,
     setPdfModalOpen,
+    historyEntries,
+    compareHistoryNodeId,
+    compareMode,
+    setCompareHistoryNodeId,
+    setCompareMode,
   } = useDesignStore();
 
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -277,6 +312,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
   const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const studioLampSpotRef = useRef<THREE.SpotLight | null>(null);
   const woodTexCacheRef = useRef<Map<string, ProceduralWoodTextures>>(new Map());
   const heroFrameRef = useRef<{
     center: THREE.Vector3;
@@ -297,14 +333,17 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const [reviewMode, setReviewMode] = useState<SurfaceReviewMode>("frosted_quartz");
-  const [surfaceOpacity, setSurfaceOpacity] = useState<number>(0.62);
-  const [ghostDepth, setGhostDepth] = useState<number>(0.68);
+  const [surfaceOpacity, setSurfaceOpacity] = useState<number>(0.76);
+  const [ghostDepth, setGhostDepth] = useState<number>(0.72);
+  const [inkWeight, setInkWeight] = useState<number>(0.85);
+  const [hatchIntensity, setHatchIntensity] = useState<number>(0.38);
   const [backdropMode, setBackdropMode] = useState<StageBackdropMode>("auto");
   const [sculptTool, setSculptTool] = useState<SculptToolMode>("orbit");
   const [showPatterns, setShowPatterns] = useState(true);
   const [showPlanes, setShowPlanes] = useState(false);
   const [showPoints, setShowPoints] = useState(false);
   const [showCutter, setShowCutter] = useState(false);
+  const [showSpecPlate, setShowSpecPlate] = useState(true);
   const [dockOpen, setDockOpen] = useState(false);
   const [dockTab, setDockTab] = useState<"patterns" | "stress" | "render" | "planes" | "remesh">("render");
   const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
@@ -350,6 +389,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const projectAnnotationsRef = useRef<(() => void) | null>(null);
 
   const opticalMatsRef = useRef<THREE.ShaderMaterial[]>([]);
+  const inkHullMatRef = useRef<THREE.ShaderMaterial | null>(null);
+  const woodStressMatRef = useRef<THREE.ShaderMaterial | null>(null);
   const acrylicShellMatsRef = useRef<{
     backMat?: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
     frontMat?: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial;
@@ -357,15 +398,21 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   }>({});
   const surfaceOpacityRef = useRef(surfaceOpacity);
   const ghostDepthRef = useRef(ghostDepth);
+  const inkWeightRef = useRef(inkWeight);
+  const hatchIntensityRef = useRef(hatchIntensity);
   surfaceOpacityRef.current = surfaceOpacity;
   ghostDepthRef.current = ghostDepth;
+  inkWeightRef.current = inkWeight;
+  hatchIntensityRef.current = hatchIntensity;
 
   const updateStress = useCallback((patch: Partial<StressSimulationConfig>) => {
     setStressConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
   const stressSim = useMemo(() => {
-    if (reviewMode !== "stress") return null;
+    if (reviewMode !== "stress" && !(reviewMode === "pbr" && stressConfig.woodStressOverlay)) {
+      return null;
+    }
     return computeStressSimulation(design, stressConfig);
   }, [reviewMode, design, stressConfig]);
 
@@ -432,6 +479,12 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [showTableBay, setShowTableBay] = useState(false);
   const [showSafetyPanel, setShowSafetyPanel] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
+  const [showBatchExportModal, setShowBatchExportModal] = useState(false);
+  const [safetyGatePending, setSafetyGatePending] = useState<{
+    actionLabel: string;
+    proceed: () => void;
+  } | null>(null);
   const [hoveredTableItem, setHoveredTableItem] = useState<{
     key: string;
     label: string;
@@ -445,15 +498,32 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     y: number;
     entityType: "stock" | "tool";
     stockId?: string;
+    toolId?: string;
     toolKind?: TableToolKind;
+    origOffsetX: number;
+    origOffsetZ: number;
+    startWorldX: number;
+    startWorldZ: number;
+    isActiveStock: boolean;
+    isLocked: boolean;
+    dragging: boolean;
+    lastX: number;
+    lastZ: number;
   } | null>(null);
   const handleSelectActiveStockRef = useRef<(stockId: string) => void>(() => {});
   const triggerVirtualToolRef = useRef<(kind: TableToolKind) => void>(() => {});
+  const tableSetupRef = useRef<TableSetupConfig | null>(null);
+  const commitTableItemMoveRef = useRef<
+    (entityType: "stock" | "tool", id: string, nextX: number, nextZ: number) => void
+  >(() => {});
 
   const tableSetup = useMemo<TableSetupConfig>(
     () =>
-      design.parameters.tableSetup ??
-      createDefaultTableSetup(design.parameters, cncInput.woodId || "wood_walnut"),
+      normalizeSingleStockTableSetup(
+        design.parameters.tableSetup,
+        design.parameters,
+        cncInput.woodId || "wood_walnut"
+      ),
     [design.parameters, cncInput.woodId]
   );
   const activeStock = useMemo(
@@ -486,7 +556,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           prevActive.machining.flutes !== m?.flutes ||
           prevActive.machining.rpm !== m?.rpm ||
           prevActive.machining.feedMmMin !== m?.feedMmMin ||
-          prevActive.machining.stepoverPct !== m?.stepoverPct);
+          prevActive.machining.stepoverPct !== m?.stepoverPct ||
+          prevActive.machining.stickoutMm !== m?.stickoutMm);
 
       updateParametersBatch({
         tableSetup: next,
@@ -512,6 +583,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                 rpm: nextActive.machining.rpm,
                 feedMmMin: nextActive.machining.feedMmMin,
                 stepoverPct: nextActive.machining.stepoverPct,
+                stickoutMm: nextActive.machining.stickoutMm ?? prev.stickoutMm ?? 22,
               }
             : {}),
         }));
@@ -531,6 +603,29 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     [tableSetup, updateTableSetup]
   );
   handleSelectActiveStockRef.current = handleSelectActiveStock;
+  tableSetupRef.current = tableSetup;
+  commitTableItemMoveRef.current = (entityType, id, nextX, nextZ) => {
+    const cur = tableSetupRef.current;
+    if (!cur) return;
+    if (entityType === "stock") {
+      if (cur.lockStocksAndClamps) return;
+      const target = cur.stocks.find((s) => s.id === id);
+      if (!target || target.locked) return;
+      updateTableSetup({
+        ...cur,
+        stocks: cur.stocks.map((s) =>
+          s.id === id && !s.locked ? { ...s, offsetX: nextX, offsetZ: nextZ } : s
+        ),
+      });
+    } else {
+      updateTableSetup({
+        ...cur,
+        tools: cur.tools.map((t) =>
+          t.id === id ? { ...t, offsetX: nextX, offsetZ: nextZ } : t
+        ),
+      });
+    }
+  };
 
   const closeOtherTopPanels = useCallback(() => {
     setShowCncPanel(false);
@@ -541,6 +636,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     setShowTableBay(false);
     setShowSafetyPanel(false);
     setShowToolsMenu(false);
+    setShowQuickGuide(false);
     updateStress({ showAnalyticsPanel: false });
   }, [updateStress]);
 
@@ -734,7 +830,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         postProcessor: gcodePostProcessor,
         finishStrategy: gcodeFinishStrategy,
         originMode: gcodeOriginMode,
-        dustCollector: gcodeDustCollector,
+        originCode: activeStock?.originCode ?? "G54",
+        clampStyle: activeStock?.clampStyle ?? "corner_l",
+        stockLabel: activeStock?.name ?? "Primary Billet",
+        stickoutMm: activeStock?.machining?.stickoutMm ?? cncInput.stickoutMm ?? 22,
+        dustCollector: activeStock?.machining?.dustCollectorOn ?? gcodeDustCollector,
       }
     );
   }, [
@@ -750,21 +850,78 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     gcodeFinishStrategy,
     gcodeOriginMode,
     gcodeDustCollector,
+    activeStock?.originCode,
+    activeStock?.clampStyle,
+    activeStock?.name,
+    activeStock?.machining?.stickoutMm,
+    activeStock?.machining?.dustCollectorOn,
   ]);
 
+  const [autoAvoidPatch, setAutoAvoidPatch] = useState<{
+    source: GcodeProgram;
+    fixed: GcodeProgram;
+  } | null>(null);
+
+  const effectiveBaseProgram =
+    autoAvoidPatch && autoAvoidPatch.source === baseGcodeProgram
+      ? autoAvoidPatch.fixed
+      : baseGcodeProgram;
+
   const gcodeProgram = useMemo(() => {
-    if (!baseGcodeProgram) return null;
-    return applyFeedOverrideToProgram(baseGcodeProgram, gcodeFeedOverridePct, cncInput);
-  }, [baseGcodeProgram, gcodeFeedOverridePct, cncInput]);
+    if (!effectiveBaseProgram) return null;
+    return applyFeedOverrideToProgram(effectiveBaseProgram, gcodeFeedOverridePct, cncInput);
+  }, [effectiveBaseProgram, gcodeFeedOverridePct, cncInput]);
+
+  const activeStickoutMm = activeStock?.machining?.stickoutMm ?? cncInput.stickoutMm ?? 22;
 
   const gcodeCollisionReport = useMemo(() => {
     if (!gcodeProgram) return null;
     return runGcodeCollisionCheck(
       gcodeProgram,
       importedGcodeRaw ? undefined : design.parameters,
-      importedGcodeRaw ? undefined : design.topGeometry
+      importedGcodeRaw ? undefined : design.topGeometry,
+      activeStock?.clampStyle ?? "corner_l",
+      activeStickoutMm
     );
-  }, [gcodeProgram, importedGcodeRaw, design.parameters, design.topGeometry]);
+  }, [gcodeProgram, importedGcodeRaw, design.parameters, design.topGeometry, activeStock?.clampStyle, activeStickoutMm]);
+
+  const liveClampCollision = useMemo(() => {
+    if (!showGcodePreview || !gcodeProgram || gcodeProgram.moves.length === 0) return null;
+    const clampedIdx = Math.max(0, Math.min(gcodeProgram.moves.length - 1, Math.round(gcodeIndex)));
+    return checkActiveMoveClampCollision(
+      gcodeProgram.moves[clampedIdx],
+      gcodeProgram.stockBounds,
+      gcodeProgram.toolDiaMm,
+      gcodeProgram.sequence,
+      activeStock?.clampStyle ?? gcodeProgram.clampStyle ?? "corner_l",
+      activeStickoutMm
+    );
+  }, [
+    showGcodePreview,
+    gcodeProgram,
+    gcodeIndex,
+    activeStock?.clampStyle,
+    activeStickoutMm,
+  ]);
+
+  const visibleStockCount = useMemo(
+    () => tableSetup.stocks.filter((s) => s.visible !== false).length,
+    [tableSetup.stocks]
+  );
+
+  const handleAutoAvoidClamps = useCallback(() => {
+    if (!baseGcodeProgram) return;
+    const target =
+      autoAvoidPatch && autoAvoidPatch.source === baseGcodeProgram
+        ? autoAvoidPatch.fixed
+        : baseGcodeProgram;
+    const res = autoAvoidClampCollisions(
+      target,
+      activeStock?.clampStyle ?? "corner_l",
+      activeStickoutMm
+    );
+    setAutoAvoidPatch({ source: baseGcodeProgram, fixed: res.program });
+  }, [baseGcodeProgram, autoAvoidPatch, activeStock?.clampStyle, activeStickoutMm]);
 
   const safetySummary = useMemo(
     () =>
@@ -776,6 +933,54 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         safetyChecklist
       ),
     [design.parameters, activeStock, cncResult, gcodeCollisionReport, safetyChecklist]
+  );
+
+  const handleExportBatchGcode = useCallback(() => {
+    setShowBatchExportModal(true);
+  }, []);
+
+  const applyCockpitFocusPreset = useCallback(
+    (preset: CockpitFocusPreset) => {
+      closeOtherTopPanels();
+      if (preset === "design") {
+        setGcodePlaying(false);
+        setShowGcodePreview(false);
+        setShowMach3Dro(false);
+        setShowAnnotations(false);
+        setSurfaceOpacity(1.0);
+        updateTableSetup({
+          ...tableSetup,
+          cockpitPreset: preset,
+          showTelemetryHud: false,
+          showCrossSectionHud: false,
+        });
+      } else if (preset === "inspect") {
+        setGcodePlaying(false);
+        setShowGcodePreview(false);
+        setShowMach3Dro(false);
+        setShowAnnotations(true);
+        updateTableSetup({
+          ...tableSetup,
+          cockpitPreset: preset,
+          showTelemetryHud: true,
+          showCrossSectionHud: true,
+        });
+      } else {
+        setShowAnnotations(false);
+        setSurfaceOpacity((op) => (op > 0.78 ? 0.56 : op));
+        setGcodeLayerTraceEnabled(true);
+        setShowMach3Dro(true);
+        setShowCollisionMarkers(true);
+        setShowGcodePreview(true);
+        updateTableSetup({
+          ...tableSetup,
+          cockpitPreset: preset,
+          showTelemetryHud: false,
+          showCrossSectionHud: false,
+        });
+      }
+    },
+    [closeOtherTopPanels, tableSetup, updateTableSetup]
   );
 
   // Reset playback cursor cleanly whenever program changes length or closes
@@ -1061,6 +1266,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
     renderer.setPixelRatio(isSoft ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
+    renderer.shadowMap.enabled = !isSoft;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1096,13 +1303,29 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     scene.add(rim);
     rimLightRef.current = rim;
 
-    // Procedural Smart Virtual Woodcraft Atmosphere, Workbench & Grain Protractor Stage
+    // Procedural Smart Virtual Woodcraft Atmosphere, Workbench, Studio Lamp & Grain Protractor Stage
     const maxAniso = isSoft ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const virtualStage = createVirtualWoodcraftStage(maxAniso);
     scene.add(virtualStage.skyDome);
     scene.add(virtualStage.benchGroup);
     scene.add(virtualStage.dustPoints);
     virtualStageRef.current = virtualStage;
+
+    // Focused architectural studio desk lamp SpotLight aligned inside the physical shade
+    const lampSpot = new THREE.SpotLight(0xffe8c6, 42000, 720, Math.PI * 0.27, 0.82, 2);
+    lampSpot.position.copy(virtualStage.lampHeadWorldPos);
+    lampSpot.target.position.set(0, -2, 0);
+    if (!isSoft) {
+      lampSpot.castShadow = true;
+      lampSpot.shadow.mapSize.set(1024, 1024);
+      lampSpot.shadow.camera.near = 25;
+      lampSpot.shadow.camera.far = 420;
+      lampSpot.shadow.bias = -0.0005;
+      lampSpot.shadow.normalBias = 0.04;
+    }
+    scene.add(lampSpot);
+    scene.add(lampSpot.target);
+    studioLampSpotRef.current = lampSpot;
 
     const contentGroup = new THREE.Group();
     scene.add(contentGroup);
@@ -1168,7 +1391,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       label: string;
       actionHint: string;
       stockId?: string;
+      toolId?: string;
       toolKind?: TableToolKind;
+      isLocked?: boolean;
     } | null => {
       const bay = tableBayGroupRef.current;
       if (!bay || bay.children.length === 0) return null;
@@ -1182,33 +1407,71 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
             entityType: "tool",
             entityKey: ud.entityKey as string,
             label: (ud.label as string) || "Tool",
-            actionHint: (ud.actionHint as string) || "Click to deploy",
+            actionHint: (ud.actionHint as string) || "Click to deploy · Drag to move",
+            toolId: ud.toolId as string,
             toolKind: ud.toolKind as TableToolKind,
           };
         }
         if (ud?.tableEntityType === "stock" && ud.stockId) {
+          const isLocked = Boolean(ud.isLocked || tableSetupRef.current?.lockStocksAndClamps);
           return {
             entityType: "stock",
             entityKey: ud.entityKey as string,
             label: (ud.label as string) || "Stock",
-            actionHint: (ud.actionHint as string) || "Click to activate",
+            actionHint:
+              (ud.actionHint as string) ||
+              (isLocked ? "Stock & clamps locked · Unlock to reposition" : "Click to activate · Drag to move"),
             stockId: ud.stockId as string,
+            isLocked,
           };
         }
       }
       return null;
     };
 
+    const projectToTablePlane = (ev: PointerEvent): THREE.Vector3 | null => {
+      updateNdc(ev);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const tableY = tableBayGroupRef.current?.position.y ?? -22;
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -tableY);
+      const out = new THREE.Vector3();
+      return raycaster.ray.intersectPlane(plane, out);
+    };
+
     const onPointerDown = (ev: PointerEvent) => {
       if (sculptToolRef.current === "orbit") {
         const ent = findTableEntity(ev);
-        if (ent) {
+        if (ent && ev.button === 0) {
+          const hitPt = projectToTablePlane(ev);
+          const cur = tableSetupRef.current;
+          const st =
+            ent.entityType === "stock"
+              ? cur?.stocks.find((s) => s.id === ent.stockId)
+              : undefined;
+          const tl =
+            ent.entityType === "tool"
+              ? cur?.tools.find((t) => t.id === ent.toolId)
+              : undefined;
+          const origX = st?.offsetX ?? tl?.offsetX ?? 0;
+          const origZ = st?.offsetZ ?? tl?.offsetZ ?? 0;
           tableClickCandidateRef.current = {
             x: ev.clientX,
             y: ev.clientY,
             entityType: ent.entityType,
             stockId: ent.stockId,
+            toolId: ent.toolId,
             toolKind: ent.toolKind,
+            origOffsetX: origX,
+            origOffsetZ: origZ,
+            startWorldX: hitPt?.x ?? origX,
+            startWorldZ: hitPt?.z ?? origZ,
+            isActiveStock: Boolean(st?.isActive),
+            isLocked:
+              ent.entityType === "stock" &&
+              Boolean(st?.locked || cur?.lockStocksAndClamps),
+            dragging: false,
+            lastX: origX,
+            lastZ: origZ,
           };
         } else {
           tableClickCandidateRef.current = null;
@@ -1258,6 +1521,49 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         return;
       }
 
+      // Live drag-and-drop stocks & virtual tools across the table plane (snapped to T-slot grid)
+      const cand = tableClickCandidateRef.current;
+      if (cand && sculptToolRef.current === "orbit") {
+        if (cand.isLocked) {
+          return;
+        }
+        const moved = Math.hypot(ev.clientX - cand.x, ev.clientY - cand.y);
+        if (cand.dragging || moved >= 6) {
+          if (!cand.dragging) {
+            cand.dragging = true;
+            controls.enabled = false;
+            renderer.domElement.style.cursor = "grabbing";
+          }
+          const pt = projectToTablePlane(ev);
+          const id = cand.entityType === "stock" ? cand.stockId : cand.toolId;
+          if (pt && id) {
+            const snapOn = (tableSetupRef.current?.snapToGrid !== false) && !ev.shiftKey;
+            const rawX = cand.origOffsetX + (pt.x - cand.startWorldX);
+            const rawZ = cand.origOffsetZ + (pt.z - cand.startWorldZ);
+            const nextX = snapOn ? Math.round(rawX / 5) * 5 : Math.round(rawX);
+            const nextZ = snapOn ? Math.round(rawZ / 10) * 10 : Math.round(rawZ);
+            cand.lastX = nextX;
+            cand.lastZ = nextZ;
+            setTableItemLocalPosition(tableBayGroupRef.current, cand.entityType, id, nextX, nextZ);
+            if (cand.entityType === "stock" && cand.isActiveStock) {
+              contentGroupRef.current?.position.set(nextX, 0, nextZ);
+              gcodeGroupRef.current?.position.set(nextX, 0, nextZ);
+              cuttingSimGroupRef.current?.position.set(nextX, 0, nextZ);
+              sectionRingGroupRef.current?.position.set(nextX, 0, nextZ);
+            }
+            setHoveredTableItem({
+              key: `${cand.entityType}:${id}`,
+              label: snapOn ? `SNAP · X ${nextX}  Z ${nextZ}` : `FREE · X ${nextX}  Z ${nextZ}`,
+              hint: snapOn ? "Hold Shift for free positioning" : "Release to lock position",
+              x: ev.clientX,
+              y: ev.clientY,
+            });
+            requestRender();
+          }
+          return;
+        }
+      }
+
       if (sculptToolRef.current === "orbit" && ev.target === renderer.domElement) {
         const ent = findTableEntity(ev);
         const nextKey = ent?.entityKey ?? null;
@@ -1267,11 +1573,16 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           requestRender();
         }
         if (ent) {
-          renderer.domElement.style.cursor = "pointer";
+          renderer.domElement.style.cursor = ent.isLocked ? "default" : "pointer";
+          const hint = ent.isLocked
+            ? "Stock & clamps locked · Unlock to move"
+            : ent.actionHint.includes("Drag")
+              ? ent.actionHint
+              : `${ent.actionHint} · Drag to move`;
           setHoveredTableItem({
             key: ent.entityKey,
             label: ent.label,
-            hint: ent.actionHint,
+            hint,
             x: ev.clientX,
             y: ev.clientY,
           });
@@ -1293,8 +1604,18 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       const cand = tableClickCandidateRef.current;
       tableClickCandidateRef.current = null;
       if (cand) {
+        if (cand.dragging) {
+          controls.enabled = true;
+          renderer.domElement.style.cursor = "grab";
+          const id = cand.entityType === "stock" ? cand.stockId : cand.toolId;
+          if (id) {
+            commitTableItemMoveRef.current(cand.entityType, id, cand.lastX, cand.lastZ);
+          }
+          setHoveredTableItem(null);
+          return;
+        }
         const moved = Math.hypot(ev.clientX - cand.x, ev.clientY - cand.y);
-        if (moved < 5) {
+        if (moved < 6) {
           if (cand.entityType === "stock" && cand.stockId) {
             handleSelectActiveStockRef.current(cand.stockId);
           } else if (cand.entityType === "tool" && cand.toolKind) {
@@ -1395,49 +1716,79 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     if (hemiLightRef.current) {
       hemiLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xfcf6ef
+          ? 0xf7f1ea
           : resolvedStageTheme === "drafting"
-          ? 0xffffff
-          : 0xe0f2fe
+          ? 0xf8fbff
+          : 0x94a3b8
       );
       hemiLightRef.current.groundColor.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xbba798
+          ? 0xb5a090
           : resolvedStageTheme === "drafting"
           ? 0xcbd5e1
-          : 0x1e293b
+          : 0x0f172a
       );
-      hemiLightRef.current.intensity = isLightStage ? 1.38 : 0.98;
+      hemiLightRef.current.intensity =
+        resolvedStageTheme === "atelier"
+          ? 1.05
+          : resolvedStageTheme === "drafting"
+          ? 1.18
+          : 0.56;
     }
     if (keyLightRef.current) {
       keyLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xfff5e8
+          ? 0xfff3e2
           : resolvedStageTheme === "drafting"
           ? 0xffffff
-          : 0xffefd9
+          : 0xffecd1
       );
-      keyLightRef.current.intensity = isLightStage ? 1.98 : 2.3;
+      keyLightRef.current.intensity =
+        resolvedStageTheme === "atelier"
+          ? 1.1
+          : resolvedStageTheme === "drafting"
+          ? 1.38
+          : 0.85;
     }
     if (fillLightRef.current) {
       fillLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xe8d9ce
+          ? 0xdce6f2
           : resolvedStageTheme === "drafting"
-          ? 0xe0f2fe
-          : 0x93c5fd
+          ? 0xdeeeff
+          : 0x60a5fa
       );
-      fillLightRef.current.intensity = isLightStage ? 0.86 : 0.68;
+      fillLightRef.current.intensity =
+        resolvedStageTheme === "atelier"
+          ? 0.72
+          : resolvedStageTheme === "drafting"
+          ? 0.78
+          : 0.58;
     }
     if (rimLightRef.current) {
       rimLightRef.current.color.setHex(
         resolvedStageTheme === "atelier"
-          ? 0xd4a38a
+          ? 0xdba989
           : resolvedStageTheme === "drafting"
-          ? 0x38bdf8
+          ? 0x7dd3fc
           : 0xf59e0b
       );
-      rimLightRef.current.intensity = isLightStage ? 1.05 : 0.95;
+      rimLightRef.current.intensity = isLightStage ? 0.88 : 1.05;
+    }
+    if (studioLampSpotRef.current) {
+      studioLampSpotRef.current.color.setHex(
+        resolvedStageTheme === "atelier"
+          ? 0xffe4bc
+          : resolvedStageTheme === "drafting"
+          ? 0xfff4e0
+          : 0xffd596
+      );
+      studioLampSpotRef.current.intensity =
+        resolvedStageTheme === "atelier"
+          ? 44000
+          : resolvedStageTheme === "drafting"
+          ? 34000
+          : 64000;
     }
 
     requestRender();
@@ -1457,22 +1808,33 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
     const geometriesToDispose = new Set<THREE.BufferGeometry>();
     const materialsToDispose = new Set<THREE.Material>();
+    const texturesToDispose = new Set<THREE.Texture>();
     while (group.children.length > 0) {
       const obj = group.children[0];
       obj.traverse((child) => {
         const geo = (child as THREE.Mesh).geometry;
         if (geo) geometriesToDispose.add(geo);
         const mat = (child as THREE.Mesh).material;
-        if (Array.isArray(mat)) mat.forEach((m) => materialsToDispose.add(m));
-        else if (mat) materialsToDispose.add(mat);
+        const collectMat = (m: THREE.Material) => {
+          materialsToDispose.add(m);
+          const anyMat = m as THREE.MeshBasicMaterial;
+          if (anyMat.map && obj.name === "spoon_engraving_group") {
+            texturesToDispose.add(anyMat.map);
+          }
+        };
+        if (Array.isArray(mat)) mat.forEach(collectMat);
+        else if (mat) collectMat(mat);
       });
       group.remove(obj);
     }
     geometriesToDispose.forEach((g) => g.dispose());
+    texturesToDispose.forEach((t) => t.dispose());
     materialsToDispose.forEach((m) => m.dispose());
     cpMeshesRef.current = [];
     planeMeshesRef.current = [];
     opticalMatsRef.current = [];
+    inkHullMatRef.current = null;
+    woodStressMatRef.current = null;
     acrylicShellMatsRef.current = {};
 
     const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry);
@@ -1482,6 +1844,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     const patPalette = getPatternPalette(isLightStage, isXrayMode, isWarmMineral);
     const curOpacity = surfaceOpacityRef.current;
     const curDepth = ghostDepthRef.current;
+    const curInk = inkWeightRef.current;
+    const curHatch = hatchIntensityRef.current;
 
     let framingMesh: THREE.Mesh;
 
@@ -1517,9 +1881,23 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       reviewMode === "terracotta_ghost" ||
       reviewMode === "xray_scan"
     ) {
-      // Dual-pass optical shell: soft back interior (renderOrder 1) + Fresnel depth front shell (renderOrder 2)
-      const backMat = createHyperWhiteShellMaterial(reviewMode, "back", curOpacity, curDepth);
-      const frontMat = createHyperWhiteShellMaterial(reviewMode, "front", curOpacity, curDepth);
+      // Dual-pass architectural ink & cross-hatch optical shell + bold inverted-hull outer silhouette
+      const backMat = createHyperWhiteShellMaterial(
+        reviewMode,
+        "back",
+        curOpacity,
+        curDepth,
+        curInk,
+        curHatch
+      );
+      const frontMat = createHyperWhiteShellMaterial(
+        reviewMode,
+        "front",
+        curOpacity,
+        curDepth,
+        curInk,
+        curHatch
+      );
       opticalMatsRef.current.push(backMat, frontMat);
 
       const backMesh = new THREE.Mesh(meshData.geometry, backMat);
@@ -1531,6 +1909,18 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       frontMesh.name = "spoon_body";
       frontMesh.renderOrder = 2;
       group.add(frontMesh);
+
+      // Subtle razor-thin CAD outer edge terminator (no thick toon outline)
+      const hullMat = createInkOutlineHullMaterial(
+        getOpticalInkHex(reviewMode),
+        0.36 * curInk,
+        curInk > 0.04 ? Math.min(0.62, 0.24 + curInk * 0.28) : 0
+      );
+      inkHullMatRef.current = hullMat;
+      const hullMesh = new THREE.Mesh(meshData.geometry, hullMat);
+      hullMesh.name = "spoon_ink_hull";
+      hullMesh.renderOrder = 0;
+      group.add(hullMesh);
 
       framingMesh = frontMesh;
     } else {
@@ -1624,55 +2014,107 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
       const spoonMesh = new THREE.Mesh(meshData.geometry, material);
       spoonMesh.name = "spoon_body";
+      spoonMesh.castShadow = !isAcrylicTransparent;
+      spoonMesh.receiveShadow = true;
       spoonMesh.renderOrder = supportsAcrylic && isAcrylicTransparent ? 2 : 0;
       group.add(spoonMesh);
 
-      if (supportsAcrylic && isAcrylicTransparent) {
+      if (supportsAcrylic) {
         const ghostMat = createAcrylicGhostOverlayMaterial(
           curOpacity,
           curDepth,
-          reviewMode === "pbr" || reviewMode === "clay"
+          reviewMode === "pbr" || reviewMode === "clay",
+          curInk,
+          curHatch
         );
         opticalMatsRef.current.push(ghostMat);
         const ghostMesh = new THREE.Mesh(meshData.geometry, ghostMat);
         ghostMesh.name = "spoon_body_acrylic_overlay";
         ghostMesh.renderOrder = 3;
         group.add(ghostMesh);
+
+        const hullMat = createInkOutlineHullMaterial(
+          isLightStage ? (isWarmMineral ? 0x332823 : 0x24303f) : 0x0f172a,
+          0.3 * curInk,
+          curInk > 0.04 ? Math.min(0.54, 0.2 + curInk * 0.24) : 0
+        );
+        inkHullMatRef.current = hullMat;
+        const hullMesh = new THREE.Mesh(meshData.geometry, hullMat);
+        hullMesh.name = "spoon_ink_hull";
+        hullMesh.renderOrder = 0;
+        group.add(hullMesh);
+      }
+
+      if (reviewMode === "pbr" && stressConfig.woodStressOverlay && stressSim) {
+        const { mesh: stressOverlayMesh, material: stressOverlayMat } =
+          createHankinsonWoodStressOverlayMesh(
+            meshData.geometry,
+            stressSim,
+            stressConfig,
+            meshData.totalLength,
+            isLightStage
+          );
+        woodStressMatRef.current = stressOverlayMat;
+        group.add(stressOverlayMesh);
       }
 
       framingMesh = spoonMesh;
     }
 
-    // Crisp optical rim silhouette trace for ethereal crystal, terracotta ghost & transparent styles
+    // Precision CAD rim edge trace + dihedral feature crease lines
     if (
-      patternResult?.contour3D?.length &&
-      (reviewMode === "hyper_white" ||
-        reviewMode === "frosted_quartz" ||
-        reviewMode === "terracotta_ghost" ||
-        reviewMode === "xray_scan" ||
-        ((reviewMode === "pbr" || reviewMode === "clay" || reviewMode === "titanium") &&
-          isAcrylicTransparent))
+      reviewMode === "hyper_white" ||
+      reviewMode === "frosted_quartz" ||
+      reviewMode === "terracotta_ghost" ||
+      reviewMode === "xray_scan" ||
+      reviewMode === "pbr" ||
+      reviewMode === "clay" ||
+      reviewMode === "titanium"
     ) {
-      const rimVecs = patternResult.contour3D.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-      rimVecs.push(rimVecs[0].clone());
-      const rimGeo = new THREE.BufferGeometry().setFromPoints(rimVecs);
+      const cadEdgeHex =
+        reviewMode === "xray_scan"
+          ? 0xbae6fd
+          : isWarmMineral
+          ? 0x332823
+          : isLightStage
+          ? 0x24303f
+          : 0xe2e8f0;
       const baseRimOpacity =
         reviewMode === "xray_scan"
-          ? 0.45
+          ? 0.84
           : isWarmMineral
-          ? 0.28
+          ? 0.68
           : reviewMode === "hyper_white"
-          ? 0.22
-          : 0.16 * (1 - curOpacity * 0.5);
-      const rimMat = new THREE.LineBasicMaterial({
-        color: isWarmMineral ? 0x6b4b3f : isLightStage ? 0x0f172a : 0xf8fafc,
+          ? 0.72
+          : 0.54;
+      const edgeScale = Math.min(1, curInk * 0.82);
+
+      if (patternResult?.contour3D?.length) {
+        const rimVecs = patternResult.contour3D.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+        rimVecs.push(rimVecs[0].clone());
+        const rimGeo = new THREE.BufferGeometry().setFromPoints(rimVecs);
+        const rimMat = new THREE.LineBasicMaterial({
+          color: cadEdgeHex,
+          transparent: true,
+          opacity: baseRimOpacity * edgeScale,
+        });
+        acrylicShellMatsRef.current.rimMat = rimMat;
+        const rimLine = new THREE.Line(rimGeo, rimMat);
+        rimLine.name = "spoon_cad_rim";
+        rimLine.renderOrder = 5;
+        group.add(rimLine);
+      }
+
+      const creaseGeo = new THREE.EdgesGeometry(meshData.geometry, 24);
+      const creaseMat = new THREE.LineBasicMaterial({
+        color: cadEdgeHex,
         transparent: true,
-        opacity: baseRimOpacity * Math.max(0.38, Math.sqrt(curOpacity)),
+        opacity: baseRimOpacity * 0.55 * edgeScale,
       });
-      acrylicShellMatsRef.current.rimMat = rimMat;
-      const rimLine = new THREE.Line(rimGeo, rimMat);
-      rimLine.renderOrder = 4;
-      group.add(rimLine);
+      const creaseLines = new THREE.LineSegments(creaseGeo, creaseMat);
+      creaseLines.name = "spoon_cad_creases";
+      creaseLines.renderOrder = 4;
+      group.add(creaseLines);
     }
 
     // Optional Remesh / TopoMesh Visualization Overlay (Wireframe + Iso-Contours + Edge Seams)
@@ -1747,6 +2189,19 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           isLightStage
         )
       );
+    }
+
+    // Live Best-Plane 3D Text / Vector Carving Overlay (conforms flush to handle or head surface)
+    if (design.parameters.handleCustomization?.enabled) {
+      const engraveGroup = buildEngraving3DGroup(
+        design.parameters.handleCustomization,
+        design.parameters,
+        design.topGeometry,
+        meshData.midX,
+        isLightStage,
+        requestRender
+      );
+      if (engraveGroup) group.add(engraveGroup);
     }
 
     // Optional 3D CNC Stock Block Wireframe + Registration Index Pins
@@ -1974,10 +2429,109 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     requestRender,
   ]);
 
-  // 4. Live 60fps Opacity & Ethereal Depth Uniform Sync (zero geometry rebuild)
+  // 3b. Branch Comparison Translucent Architectural Ghost Overlay / Side-by-Side
+  useEffect(() => {
+    const contentGroup = contentGroupRef.current;
+    if (!contentGroup) return;
+
+    const existing = contentGroup.getObjectByName("spoon_branch_compare_ghost");
+    if (existing) {
+      contentGroup.remove(existing);
+      existing.traverse((child) => {
+        if ((child as THREE.Mesh).geometry) {
+          (child as THREE.Mesh).geometry.dispose();
+        }
+        const mat = (child as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+    }
+
+    if (!compareHistoryNodeId) {
+      requestRender();
+      return;
+    }
+
+    const cmpNode = historyEntries.find((e) => e.id === compareHistoryNodeId);
+    if (!cmpNode?.design) {
+      requestRender();
+      return;
+    }
+
+    const ghostData = buildFastSculptSpoonMesh(
+      cmpNode.design.parameters,
+      cmpNode.design.topGeometry
+    );
+    const ghostGroup = new THREE.Group();
+    ghostGroup.name = "spoon_branch_compare_ghost";
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: isLightStage ? 0x0284c7 : 0x38bdf8,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ghostMesh = new THREE.Mesh(ghostData.geometry, fillMat);
+    ghostMesh.renderOrder = 6;
+    ghostGroup.add(ghostMesh);
+
+    const edgesGeo = new THREE.EdgesGeometry(ghostData.geometry, 22);
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: isLightStage ? 0x0369a1 : 0x7dd3fc,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const edgeLines = new THREE.LineSegments(edgesGeo, edgesMat);
+    edgeLines.renderOrder = 7;
+    ghostGroup.add(edgeLines);
+
+    if (compareMode === "side_by_side") {
+      const activeWidth = design.parameters.bowlWidth || 48;
+      ghostGroup.position.z = Math.max(60, activeWidth + 28);
+    }
+
+    contentGroup.add(ghostGroup);
+    requestRender();
+
+    return () => {
+      const cur = contentGroup.getObjectByName("spoon_branch_compare_ghost");
+      if (cur) {
+        contentGroup.remove(cur);
+        cur.traverse((child) => {
+          if ((child as THREE.Mesh).geometry) {
+            (child as THREE.Mesh).geometry.dispose();
+          }
+          const mat = (child as THREE.Mesh).material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        });
+      }
+    };
+  }, [
+    sceneReadyTick,
+    compareHistoryNodeId,
+    compareMode,
+    historyEntries,
+    design.parameters.bowlWidth,
+    isLightStage,
+    requestRender,
+  ]);
+
+  // 4. Live 60fps Opacity, Ethereal Depth, Ink Weight & Cross-Hatch Uniform Sync (zero geometry rebuild)
   useEffect(() => {
     for (const mat of opticalMatsRef.current) {
-      updateOpticalMaterialUniforms(mat, surfaceOpacity, ghostDepth);
+      updateOpticalMaterialUniforms(mat, surfaceOpacity, ghostDepth, inkWeight, hatchIntensity);
+    }
+    if (inkHullMatRef.current) {
+      const isPbrLike =
+        reviewMode === "pbr" || reviewMode === "clay" || reviewMode === "titanium";
+      const baseThick = isPbrLike ? 0.3 : 0.36;
+      const maxOp = isPbrLike ? 0.54 : 0.62;
+      inkHullMatRef.current.uniforms.uThickness.value = baseThick * inkWeight;
+      inkHullMatRef.current.uniforms.uOpacity.value =
+        inkWeight > 0.04 ? Math.min(maxOp, 0.2 + inkWeight * 0.28) : 0;
     }
     const { frontMat, backMat, rimMat } = acrylicShellMatsRef.current;
     if (frontMat) {
@@ -1988,19 +2542,46 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     if (backMat) {
       backMat.opacity = surfaceOpacity * (reviewMode === "pbr" ? 0.28 : 0.24);
     }
+    const baseRim =
+      reviewMode === "xray_scan"
+        ? 0.84
+        : isWarmMineral
+        ? 0.68
+        : reviewMode === "hyper_white"
+        ? 0.72
+        : 0.54;
+    const edgeScale = Math.min(1, inkWeight * 0.82);
     if (rimMat) {
-      const base =
-        reviewMode === "xray_scan"
-          ? 0.45
-          : isWarmMineral
-          ? 0.28
-          : reviewMode === "hyper_white"
-          ? 0.22
-          : 0.16 * (1 - surfaceOpacity * 0.5);
-      rimMat.opacity = base * Math.max(0.38, Math.sqrt(surfaceOpacity));
+      rimMat.opacity = baseRim * edgeScale;
+    }
+    const creaseObj = contentGroupRef.current?.getObjectByName("spoon_cad_creases") as
+      | THREE.LineSegments
+      | undefined;
+    if (creaseObj && creaseObj.material instanceof THREE.LineBasicMaterial) {
+      creaseObj.material.opacity = baseRim * 0.55 * edgeScale;
     }
     requestRender();
-  }, [surfaceOpacity, ghostDepth, reviewMode, isWarmMineral, requestRender]);
+  }, [surfaceOpacity, ghostDepth, inkWeight, hatchIntensity, reviewMode, isWarmMineral, requestRender]);
+
+  // 4b. Zero-rebuild uniform sync for live Hankinson wood stress overlay
+  useEffect(() => {
+    if (woodStressMatRef.current) {
+      updateHankinsonWoodStressUniforms(
+        woodStressMatRef.current,
+        stressConfig.woodStressOpacity ?? 0.72,
+        stressConfig.grainAngleDeg || 0,
+        stressSim?.grainStrength.retentionPct ?? 100,
+        stressConfig.ramp
+      );
+      requestRender();
+    }
+  }, [
+    stressConfig.woodStressOpacity,
+    stressConfig.grainAngleDeg,
+    stressConfig.ramp,
+    stressSim,
+    requestRender,
+  ]);
 
   // 5. Build / Dispose Decoupled 3-Axis G-Code Toolpath Overlay Group
   useEffect(() => {
@@ -2106,13 +2687,36 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     requestRender,
   ]);
 
-  // 6b. Sync 3D collision & gouge warning beacons + colliding clamp tinting
+  // 6b. Sync 3D collision & gouge warning beacons + colliding clamp tinting & keep-out cages
   useEffect(() => {
     const handles = gcodeHandlesRef.current;
     if (!handles || !showGcodePreview) return;
-    syncGcodeCollisionMarkers(handles, gcodeCollisionReport, showCollisionMarkers);
+    syncGcodeCollisionMarkers(handles, gcodeCollisionReport, showCollisionMarkers, gcodeProgram);
     requestRender();
   }, [gcodeCollisionReport, showCollisionMarkers, gcodeProgram, gcodeColorMode, showGcodePreview, requestRender]);
+
+  // 6b2. Sync real-time visual collision tint & boundary cages on active stock physical table clamps
+  useEffect(() => {
+    applyTableClampCollisionVisuals(
+      tableBayGroupRef.current,
+      activeStock?.id ?? null,
+      gcodeCollisionReport?.collidingClampIds ?? [],
+      liveClampCollision
+        ? { clampId: liveClampCollision.clampId, state: liveClampCollision.state }
+        : null,
+      showGcodePreview && showCollisionMarkers
+    );
+    requestRender();
+  }, [
+    sceneReadyTick,
+    tableSetup,
+    activeStock?.id,
+    gcodeCollisionReport,
+    liveClampCollision,
+    showGcodePreview,
+    showCollisionMarkers,
+    requestRender,
+  ]);
 
   // 6c. Scoped Keyboard Shortcuts while G-code / Mach3 simulation is active
   useEffect(() => {
@@ -2335,52 +2939,82 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       root.remove(child);
       disposeObjectTree(child);
     }
-    if (!tableSetup.showCrossSectionHud) {
-      requestRender();
-      return;
-    }
 
     const L = Math.max(80, design.parameters.overallLength || 220);
     const xPos = tableSetup.crossSectionT * L - spoonMidX;
-    const planeW = Math.max(activeStock?.widthMm ?? 0, (design.parameters.bowlWidth || 48) + 26);
-    const planeH = Math.max(activeStock?.thicknessMm ?? 0, (design.parameters.surfacePattern?.cncBlockThicknessMm || 32) + 12);
-    const accentHex = isLightStage ? (isWarmMineral ? 0x9b5b47 : 0x0284c7) : 0x22d3ee;
 
-    const planeGeo = new THREE.PlaneGeometry(planeW, planeH);
-    planeGeo.rotateY(Math.PI * 0.5);
-    const planeMat = new THREE.MeshBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: isLightStage ? 0.08 : 0.11,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const sliceMesh = new THREE.Mesh(planeGeo, planeMat);
-    sliceMesh.position.set(xPos, 0, 0);
-    root.add(sliceMesh);
+    if (tableSetup.showCrossSectionHud || showSpecPlate) {
+      const planeW = Math.max(activeStock?.widthMm ?? 0, (design.parameters.bowlWidth || 48) + 26);
+      const planeH = Math.max(activeStock?.thicknessMm ?? 0, (design.parameters.surfacePattern?.cncBlockThicknessMm || 32) + 12);
+      const accentHex = isLightStage ? (isWarmMineral ? 0x9b5b47 : 0x0284c7) : 0x22d3ee;
 
-    const edgesGeo = new THREE.EdgesGeometry(planeGeo);
-    const edgesMat = new THREE.LineBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: isLightStage ? 0.72 : 0.85,
-    });
-    const sliceFrame = new THREE.LineSegments(edgesGeo, edgesMat);
-    sliceFrame.position.set(xPos, 0, 0);
-    root.add(sliceFrame);
+      const planeGeo = new THREE.PlaneGeometry(planeW, planeH);
+      planeGeo.rotateY(Math.PI * 0.5);
+      const planeMat = new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: isLightStage ? 0.08 : 0.11,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const sliceMesh = new THREE.Mesh(planeGeo, planeMat);
+      sliceMesh.position.set(xPos, 0, 0);
+      root.add(sliceMesh);
+
+      const inkHex = isLightStage ? (isWarmMineral ? 0x332823 : 0x24303f) : 0xe2e8f0;
+      const barMat = new THREE.MeshBasicMaterial({
+        color: inkHex,
+        transparent: true,
+        opacity: 0.58,
+      });
+      const hGeo = new THREE.BoxGeometry(0.45, 0.5, planeW + 2);
+      const vGeo = new THREE.BoxGeometry(0.45, planeH + 2, 0.5);
+      const topBar = new THREE.Mesh(hGeo, barMat);
+      topBar.position.set(xPos, planeH * 0.5, 0);
+      const botBar = new THREE.Mesh(hGeo, barMat);
+      botBar.position.set(xPos, -planeH * 0.5, 0);
+      const leftBar = new THREE.Mesh(vGeo, barMat);
+      leftBar.position.set(xPos, 0, -planeW * 0.5);
+      const rightBar = new THREE.Mesh(vGeo, barMat);
+      rightBar.position.set(xPos, 0, planeW * 0.5);
+      root.add(topBar, botBar, leftBar, rightBar);
+    }
 
     requestRender();
   }, [
     sceneReadyTick,
     tableSetup.showCrossSectionHud,
+    showSpecPlate,
     tableSetup.crossSectionT,
-    design.parameters.overallLength,
-    design.parameters.bowlWidth,
-    design.parameters.surfacePattern?.cncBlockThicknessMm,
+    design.parameters,
     activeStock,
     spoonMidX,
     isLightStage,
     isWarmMineral,
+    requestRender,
+  ]);
+
+  // 7h. True Multi-Origin Transform: align Spoon, G-Code, Cutting Sim & Section Ring onto active stock
+  useEffect(() => {
+    const ox = activeStock?.offsetX ?? 0;
+    const oz = activeStock?.offsetZ ?? 0;
+    const rotRad = THREE.MathUtils.degToRad(activeStock?.rotationDeg ?? 0);
+    for (const grp of [
+      contentGroupRef.current,
+      gcodeGroupRef.current,
+      cuttingSimGroupRef.current,
+      sectionRingGroupRef.current,
+    ]) {
+      if (!grp) continue;
+      grp.position.set(ox, 0, oz);
+      grp.rotation.y = rotRad;
+    }
+    requestRender();
+  }, [
+    sceneReadyTick,
+    activeStock?.offsetX,
+    activeStock?.offsetZ,
+    activeStock?.rotationDeg,
     requestRender,
   ]);
 
@@ -2483,10 +3117,70 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     return () => window.clearInterval(timer);
   }, [growthPlaying, patternCfg.mode, patternCfg.growthMaxSteps, updateSurfacePattern]);
 
-  const setCameraPreset = (preset: "iso" | "top" | "side" | "front") => {
-    stopIntroAnimation();
-    applyHeroCameraPose(preset);
-  };
+  const setCameraPreset = useCallback(
+    (preset: "iso" | "top" | "side" | "front") => {
+      stopIntroAnimation();
+      applyHeroCameraPose(preset);
+    },
+    [stopIntroAnimation, applyHeroCameraPose]
+  );
+
+  // Global clean studio keyboard shortcuts (1-4 views, O/P/N tools, W grain stress, S section HUD, H dock, ? guide)
+  useEffect(() => {
+    const onStudioKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const action = resolveStudioShortcut({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        target: target
+          ? { tagName: target.tagName, isContentEditable: target.isContentEditable }
+          : null,
+      });
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (action.type === "camera") {
+        setCameraPreset(action.view);
+      } else if (action.type === "tool") {
+        setSculptTool(action.tool);
+        if (action.tool !== "orbit") setShowPoints(true);
+      } else if (action.type === "toggle_grain_stress") {
+        const nextOn = !(reviewMode === "pbr" && stressConfig.woodStressOverlay);
+        if (nextOn) {
+          setShowGcodePreview(false);
+          setGcodePlaying(false);
+          setReviewMode("pbr");
+          setSurfaceOpacity((op) => (op < 0.85 ? 1 : op));
+          updateStress({ woodStressOverlay: true, showGrainFlow: true });
+        } else {
+          updateStress({ woodStressOverlay: false });
+        }
+      } else if (action.type === "toggle_section_hud") {
+        updateTableSetup({
+          ...tableSetup,
+          showCrossSectionHud: !tableSetup.showCrossSectionHud,
+        });
+      } else if (action.type === "toggle_dock") {
+        setDockOpen((v) => !v);
+      } else if (action.type === "toggle_guide") {
+        setShowToolsMenu(false);
+        setShowQuickGuide((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onStudioKeyDown, true);
+    return () => window.removeEventListener("keydown", onStudioKeyDown, true);
+  }, [
+    reviewMode,
+    stressConfig.woodStressOverlay,
+    tableSetup,
+    setCameraPreset,
+    updateStress,
+    updateTableSetup,
+  ]);
 
   // Real-time Smart Virtual Woodcraft Context Insights (zero-token, local USDA calculations)
   const woodcraftInsights = useMemo(
@@ -2550,27 +3244,27 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     [cncResult, sculpt.remesh, updateCnc, updateParametersBatch, updateSculptState, updateStress]
   );
 
-  // Cohesive Hyper-White Transparent HUD theme tokens (NO backdrop-filter over WebGL!)
+  // Minimal serene HUD tokens (borderless resting controls, clean white matte surface, NO backdrop-filter over WebGL)
   const hudPanel = isLightStage
-    ? "bg-white/78 border border-slate-900/12 text-slate-900 shadow-[0_8px_32px_rgba(15,23,42,0.08)]"
-    : "bg-white/[0.08] border border-white/20 text-white shadow-[0_12px_36px_rgba(0,0,0,0.42)]";
+    ? "bg-white/86 border border-slate-900/8 text-slate-900 shadow-[0_6px_24px_rgba(15,23,42,0.06)]"
+    : "bg-white/[0.08] border border-white/14 text-white shadow-[0_12px_32px_rgba(0,0,0,0.38)]";
   const hudMuted = isLightStage ? "text-slate-500" : "text-slate-300/80";
-  const hudDivider = isLightStage ? "border-slate-900/10" : "border-white/15";
+  const hudDivider = isLightStage ? "border-slate-900/8" : "border-white/10";
   const hudBtnInactive = isLightStage
     ? "text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.05] border-transparent"
     : "text-slate-200/85 hover:text-white hover:bg-white/[0.08] border-transparent";
   const hudBtnActive = isLightStage
-    ? "bg-slate-900 text-white border-slate-900"
-    : "bg-white/95 text-slate-950 border-white";
+    ? "bg-slate-900 text-white border-transparent"
+    : "bg-white/95 text-slate-950 border-transparent";
   const hudChipOff = isLightStage
-    ? "bg-white/70 border-slate-900/12 text-slate-600 hover:text-slate-950 hover:border-slate-900/30"
-    : "bg-white/[0.07] border-white/15 text-slate-200/85 hover:text-white hover:border-white/35";
+    ? "bg-white/75 border-transparent text-slate-700 hover:text-slate-950 hover:bg-white shadow-[0_1px_4px_rgba(15,23,42,0.05)]"
+    : "bg-white/[0.07] border-transparent text-slate-200/85 hover:text-white hover:bg-white/[0.14]";
   const hudChipOn = isLightStage
-    ? "bg-slate-900/90 border-slate-900 text-white"
-    : "bg-white/92 border-white text-slate-950";
+    ? "bg-slate-900/92 border-transparent text-white"
+    : "bg-white/92 border-transparent text-slate-950";
   const hudInputBg = isLightStage
-    ? "bg-white/80 border-slate-900/15 text-slate-900"
-    : "bg-white/[0.08] border-white/20 text-white";
+    ? "bg-white/85 border-slate-900/10 text-slate-900"
+    : "bg-white/[0.08] border-white/14 text-white";
   const hudAccentRange = isLightStage ? "accent-slate-900" : "accent-white";
 
   const visualStyle: PatternVisualStyle = patternCfg.visualStyle || "luminous_tubes";
@@ -2691,8 +3385,31 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         </div>
       </div>
 
-      {/* Top-Right Streamlined Cockpit Strip (Click tools on the table or open Tools menu) */}
+      {/* Top-Right Streamlined Cockpit Strip (Focus Presets + Bay + Safety + Mach3 + Tools) */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-1">
+        <div className={`hidden lg:flex items-center rounded-lg p-0.5 text-[9.5px] font-mono ${hudPanel}`}>
+          {(
+            [
+              { id: "design", label: "Design" },
+              { id: "inspect", label: "Inspect" },
+              { id: "sim", label: "Sim" },
+            ] as Array<{ id: CockpitFocusPreset; label: string }>
+          ).map((fp) => {
+            const isActive = (tableSetup.cockpitPreset ?? "inspect") === fp.id;
+            return (
+              <button
+                key={fp.id}
+                onClick={() => applyCockpitFocusPreset(fp.id)}
+                className={`px-2 py-1 uppercase font-bold rounded transition-colors whitespace-nowrap shrink-0 ${
+                  isActive ? hudChipOn : hudBtnInactive
+                }`}
+                title={`Switch cockpit workspace to ${fp.label} focus layout`}
+              >
+                {fp.label}
+              </button>
+            );
+          })}
+        </div>
         <button
           onClick={() => {
             const next = !showTableBay;
@@ -2702,71 +3419,123 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
             showTableBay ? hudChipOn : hudChipOff
           }`}
-          title="Manage origin array stocks, CNC bits & virtual table tools"
+          title="Manage single-stock lab billet, clamps, CNC bits & bench tools"
         >
-          Bay · {activeStock?.originCode ?? "G54"}
+          Lab · G54
         </button>
 
         <button
-          onClick={() => {
-            const next = !showSafetyPanel;
-            closeOtherTopPanels();
-            setShowSafetyPanel(next);
-          }}
-          className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-            showSafetyPanel ? hudChipOn : hudChipOff
-          }`}
-          title="Machining safety procedures & pre-flight checklist"
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              safetySummary.readyToCut
-                ? "bg-emerald-400"
-                : safetySummary.overall === "hold"
-                ? "bg-red-400"
-                : "bg-amber-400"
-            }`}
-          />
-          Safety
-        </button>
-
-        <button
-          onClick={() => {
-            if (showGcodePreview && gcodeLayerTraceEnabled) {
-              setGcodePlaying(false);
-              setShowGcodePreview(false);
-              setGcodeLayerTraceEnabled(false);
-              traceSingleLayerEndRef.current = null;
-            } else {
-              triggerVirtualToolAction("dowel_jig");
-            }
-          }}
+          onClick={() => setEngravingHudOpen(!isEngravingHudOpen)}
           className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
-            showGcodePreview && gcodeLayerTraceEnabled ? hudChipOn : hudChipOff
+            isEngravingHudOpen ? hudChipOn : hudChipOff
           }`}
-          title="Launch Mach3 layer simulation & collision check"
+          title="Open Text & Vector Carving Inserter with Best Flat Plane Zone Solver"
         >
-          Mach3
+          Carve
+        </button>
+
+        <button
+          onClick={() => setBatchModalOpen(true)}
+          className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
+            hudChipOff
+          }`}
+          title="Open Spreadsheet Batch Queue & Schematic Production Array Audit"
+        >
+          {batchQueue.length > 0 ? `Batch (${batchQueue.length})` : "Batch"}
+        </button>
+
+        <button
+          onClick={() =>
+            updateTableSetup({
+              ...tableSetup,
+              lockStocksAndClamps: !tableSetup.lockStocksAndClamps,
+            })
+          }
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
+            tableSetup.lockStocksAndClamps ? hudChipOn : hudChipOff
+          }`}
+          title={
+            tableSetup.lockStocksAndClamps
+              ? "Unlock stock and clamps so they can be repositioned"
+              : "Lock stock and clamps to prevent accidental moves"
+          }
+        >
+          {tableSetup.lockStocksAndClamps ? (
+            <Lock className="w-3 h-3" />
+          ) : (
+            <Unlock className="w-3 h-3 opacity-70" />
+          )}
+          <span className="hidden xl:inline">
+            {tableSetup.lockStocksAndClamps ? "Locked" : "Lock"}
+          </span>
         </button>
 
         <div className="relative">
           <button
             onClick={() => setShowToolsMenu((v) => !v)}
             className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
-              showToolsMenu ? hudChipOn : hudChipOff
+              showToolsMenu || showSpecPlate || showSafetyPanel || (showGcodePreview && gcodeLayerTraceEnabled)
+                ? hudChipOn
+                : hudChipOff
             }`}
-            title="Show all studio panels & overlays"
+            title="Show studio views, safety checks, Mach3 sim & overlays"
           >
             Tools
           </button>
           {showToolsMenu && (
             <div
-              className={`absolute right-0 mt-1.5 w-[184px] rounded-xl p-1.5 grid grid-cols-2 gap-1 font-mono z-40 ${hudPanel}`}
+              className={`absolute right-0 mt-1.5 w-[204px] rounded-xl p-1.5 grid grid-cols-2 gap-1 font-mono z-40 ${hudPanel}`}
             >
               {[
                 {
+                  label: "Spec Sheet",
+                  active: showSpecPlate,
+                  tone: "",
+                  toggle: () => setShowSpecPlate((v) => !v),
+                },
+                {
+                  label:
+                    safetySummary.overall === "hold"
+                      ? "Safety (!)"
+                      : !safetySummary.readyToCut
+                        ? "Safety *"
+                        : "Safety",
+                  active: showSafetyPanel,
+                  tone:
+                    !showSafetyPanel && safetySummary.overall === "hold"
+                      ? isLightStage
+                        ? "text-red-700 bg-red-50/90 hover:bg-red-100"
+                        : "text-red-200 bg-red-500/20"
+                      : !showSafetyPanel && !safetySummary.readyToCut
+                        ? isLightStage
+                          ? "text-amber-800 bg-amber-50/90 hover:bg-amber-100"
+                          : "text-amber-200 bg-amber-500/20"
+                        : "",
+                  toggle: () => {
+                    const next = !showSafetyPanel;
+                    closeOtherTopPanels();
+                    setShowSafetyPanel(next);
+                  },
+                },
+                {
+                  label: "Mach3 Sim",
+                  active: showGcodePreview && gcodeLayerTraceEnabled,
+                  tone: "",
+                  toggle: () => {
+                    if (showGcodePreview && gcodeLayerTraceEnabled) {
+                      setGcodePlaying(false);
+                      setShowGcodePreview(false);
+                      setGcodeLayerTraceEnabled(false);
+                      traceSingleLayerEndRef.current = null;
+                    } else {
+                      triggerVirtualToolAction("dowel_jig");
+                    }
+                  },
+                },
+                {
                   label: "Telemetry",
                   active: tableSetup.showTelemetryHud,
+                  tone: "",
                   toggle: () =>
                     updateTableSetup({
                       ...tableSetup,
@@ -2776,6 +3545,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                 {
                   label: "Section",
                   active: tableSetup.showCrossSectionHud,
+                  tone: "",
                   toggle: () =>
                     updateTableSetup({
                       ...tableSetup,
@@ -2785,11 +3555,13 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                 {
                   label: "Notes",
                   active: showAnnotations,
+                  tone: "",
                   toggle: () => setShowAnnotations((v) => !v),
                 },
                 {
                   label: "CNC",
                   active: showCncPanel || cncInput.showProgressivePath,
+                  tone: "",
                   toggle: () => {
                     const next = !showCncPanel;
                     closeOtherTopPanels();
@@ -2797,41 +3569,39 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   },
                 },
                 {
-                  label: "G-Code",
-                  active: showGcodePreview && !gcodeLayerTraceEnabled,
-                  toggle: () => {
-                    const next = !showGcodePreview || gcodeLayerTraceEnabled;
-                    closeOtherTopPanels();
-                    if (next) {
-                      setGcodeLayerTraceEnabled(false);
-                      traceSingleLayerEndRef.current = null;
-                      setSurfaceOpacity((op) => (op > 0.78 ? 0.52 : op));
-                      setShowGcodePreview(true);
-                    } else {
-                      setGcodePlaying(false);
-                      setShowGcodePreview(false);
-                    }
-                  },
+                  label: "Vectors",
+                  active: showPatterns,
+                  tone: "",
+                  toggle: () => setShowPatterns((v) => !v),
                 },
                 {
-                  label: "Stress",
-                  active: reviewMode === "stress",
-                  toggle: () => {
-                    if (reviewMode === "stress") {
-                      setReviewMode("frosted_quartz");
-                    } else {
-                      closeOtherTopPanels();
-                      setShowGcodePreview(false);
-                      setGcodePlaying(false);
-                      setReviewMode("stress");
-                      updateStress({ showAnalyticsPanel: true });
-                      setDockTab("stress");
-                    }
-                  },
+                  label: "Back",
+                  active: Boolean(patternCfg.showSequenceB || isXrayMode),
+                  tone: "",
+                  toggle: () => updateSurfacePattern({ showSequenceB: !patternCfg.showSequenceB }),
+                },
+                {
+                  label: "Planes",
+                  active: showPlanes,
+                  tone: "",
+                  toggle: () => setShowPlanes((v) => !v),
+                },
+                {
+                  label: "Nodes",
+                  active: showPoints,
+                  tone: "",
+                  toggle: () => setShowPoints((v) => !v),
+                },
+                {
+                  label: "Cutter",
+                  active: showCutter,
+                  tone: "",
+                  toggle: () => setShowCutter((v) => !v),
                 },
                 {
                   label: "Advisor",
                   active: showLocalAdvisor,
+                  tone: "",
                   toggle: () => {
                     const next = !showLocalAdvisor;
                     closeOtherTopPanels();
@@ -2839,38 +3609,19 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   },
                 },
                 {
-                  label: "Vectors",
-                  active: showPatterns,
-                  toggle: () => setShowPatterns((v) => !v),
-                },
-                {
-                  label: "Back",
-                  active: Boolean(patternCfg.showSequenceB || isXrayMode),
-                  toggle: () => updateSurfacePattern({ showSequenceB: !patternCfg.showSequenceB }),
-                },
-                {
-                  label: "Stock",
-                  active: Boolean(patternCfg.showBlockStock),
-                  toggle: () => updateSurfacePattern({ showBlockStock: !patternCfg.showBlockStock }),
-                },
-                {
-                  label: "Planes",
-                  active: showPlanes,
-                  toggle: () => setShowPlanes((v) => !v),
-                },
-                {
-                  label: "Nodes",
-                  active: showPoints,
-                  toggle: () => setShowPoints((v) => !v),
-                },
-                {
-                  label: "Cutter",
-                  active: showCutter,
-                  toggle: () => setShowCutter((v) => !v),
+                  label: "Guide",
+                  active: showQuickGuide,
+                  tone: "",
+                  toggle: () => {
+                    const next = !showQuickGuide;
+                    closeOtherTopPanels();
+                    setShowQuickGuide(next);
+                  },
                 },
                 {
                   label: "What's New",
                   active: showWhatsNewModal,
+                  tone: "",
                   toggle: () => {
                     const next = !showWhatsNewModal;
                     closeOtherTopPanels();
@@ -2885,7 +3636,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                     setShowToolsMenu(false);
                   }}
                   className={`px-1.5 py-1 rounded border text-[9px] font-bold uppercase transition-colors whitespace-nowrap ${
-                    item.active ? hudChipOn : hudChipOff
+                    item.active ? hudChipOn : item.tone || hudChipOff
                   }`}
                 >
                   {item.label}
@@ -2909,21 +3660,58 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         </button>
       </div>
 
+      {/* Floating Ghost Comparison Chip (visible when comparing an Action Tree branch in 3D) */}
+      {compareHistoryNodeId && (() => {
+        const cmpNode = historyEntries.find((e) => e.id === compareHistoryNodeId);
+        if (!cmpNode) return null;
+        return (
+          <div
+            className={`absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-[10px] ${hudPanel}`}
+          >
+            <span className="font-bold truncate max-w-[180px]">
+              Ghost: {cmpNode.action}
+            </span>
+            <button
+              onClick={() => setCompareMode("overlay")}
+              className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase transition-colors ${
+                compareMode === "overlay" ? hudChipOn : hudChipOff
+              }`}
+            >
+              Overlay
+            </button>
+            <button
+              onClick={() => setCompareMode("side_by_side")}
+              className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase transition-colors ${
+                compareMode === "side_by_side" ? hudChipOn : hudChipOff
+              }`}
+            >
+              Side
+            </button>
+            <button
+              onClick={() => setCompareHistoryNodeId(null)}
+              className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase transition-colors ${hudChipOff}`}
+            >
+              Clear
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Collapsible Bottom Control Dock (Hyper-White Transparent Sci-Fi Chrome) */}
       <div
         className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(96vw,960px)] rounded-xl overflow-hidden transition-colors duration-200 ${hudPanel}`}
       >
         <div
-          className={`flex items-center justify-between px-3 py-1.5 border-b ${hudDivider} ${
-            isLightStage ? "bg-white/60" : "bg-white/[0.04]"
-          }`}
+          className={`flex items-center justify-between px-3 py-1.5 ${
+            dockOpen ? `border-b ${hudDivider}` : ""
+          } ${isLightStage ? "bg-white/60" : "bg-white/[0.04]"}`}
         >
           <div className="flex items-center gap-1 overflow-x-auto">
             {(
               [
                 { id: "patterns", label: "Patterns & CNC", icon: Layers },
                 { id: "remesh", label: "TopoMesh & Tabs", icon: Grid3x3 },
-                { id: "stress", label: "Stress & FEA", icon: Activity },
+                { id: "stress", label: "Stress & Grain", icon: Activity },
                 { id: "render", label: "Transparent Views", icon: SlidersHorizontal },
                 { id: "planes", label: "Subdiv Planes", icon: Scissors },
               ] as const
@@ -3928,40 +4716,149 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   </div>
                 </div>
 
-                {reviewMode === "pbr" && onSelectRenderStyle && (
-                  <div className={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${hudDivider}`}>
+                {/* Precision CAD Line Weight & Drafting Hatch Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4 flex-1 min-w-[240px]">
+                    <label className="space-y-0.5 flex-1 min-w-[130px] max-w-[220px]">
+                      <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                        <span className="uppercase tracking-wider font-bold">
+                          CAD Line Weight
+                        </span>
+                        <span className="tabular-nums font-bold">
+                          {inkWeight.toFixed(2)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="2"
+                        step="0.05"
+                        value={inkWeight}
+                        onChange={(e) => setInkWeight(parseFloat(e.target.value))}
+                        className={`w-full cursor-pointer ${
+                          isWarmMineral ? "accent-[#241916]" : hudAccentRange
+                        }`}
+                      />
+                    </label>
+                    <label className="space-y-0.5 flex-1 min-w-[130px] max-w-[220px]">
+                      <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
+                        <span className="uppercase tracking-wider font-bold">
+                          Drafting Hatch
+                        </span>
+                        <span className="tabular-nums font-bold">
+                          {Math.round(hatchIntensity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1.5"
+                        step="0.05"
+                        value={hatchIntensity}
+                        onChange={(e) => setHatchIntensity(parseFloat(e.target.value))}
+                        className={`w-full cursor-pointer ${
+                          isWarmMineral ? "accent-[#241916]" : hudAccentRange
+                        }`}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Quick ISO/CAD Plotter Line-Weight Presets */}
+                  <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
-                        { id: "wood_walnut", label: "Walnut", swatch: "#7a5234" },
-                        { id: "wood_cherry", label: "Cherry", swatch: "#9e4f34" },
-                        { id: "wood_olive", label: "Olive", swatch: "#a68552" },
-                        { id: "wood_maple", label: "Maple", swatch: "#d4b48c" },
-                        { id: "wood_ash", label: "Ash", swatch: "#c8b99e" },
-                        { id: "wood_ebony", label: "Ebony", swatch: "#2d2a2e" },
+                        { label: "None", ink: 0, hatch: 0 },
+                        { label: "0.13mm", ink: 0.5, hatch: 0 },
+                        { label: "0.25mm", ink: 0.85, hatch: 0.38 },
+                        { label: "0.50mm", ink: 1.25, hatch: 0.85 },
                       ] as const
-                    ).map((w) => {
-                      const active = design.displaySettings.renderStyle === w.id;
+                    ).map((p) => {
+                      const active =
+                        Math.abs(inkWeight - p.ink) < 0.08 &&
+                        Math.abs(hatchIntensity - p.hatch) < 0.08;
                       return (
                         <button
-                          key={w.id}
-                          onClick={() => onSelectRenderStyle(w.id)}
-                          className={`px-2 py-1 rounded border text-[10px] font-bold flex items-center gap-1.5 transition-colors ${
+                          key={p.label}
+                          onClick={() => {
+                            setInkWeight(p.ink);
+                            setHatchIntensity(p.hatch);
+                          }}
+                          className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
                             active ? hudChipOn : hudChipOff
                           }`}
                         >
-                          <span
-                            className="w-2.5 h-2.5 rounded-full border border-black/20"
-                            style={{ backgroundColor: w.swatch }}
-                          />
-                          {w.label}
+                          {p.label}
                         </button>
                       );
                     })}
-                    {isAcrylicTransparent && (
-                      <span className={`ml-auto text-[9.5px] uppercase tracking-wider ${hudMuted}`}>
-                        Acrylic encasing · {Math.round(surfaceOpacity * 100)}%
-                      </span>
-                    )}
+                  </div>
+                </div>
+
+                {reviewMode === "pbr" && onSelectRenderStyle && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "wood_walnut", label: "Walnut", swatch: "#7a5234" },
+                          { id: "wood_cherry", label: "Cherry", swatch: "#9e4f34" },
+                          { id: "wood_olive", label: "Olive", swatch: "#a68552" },
+                          { id: "wood_maple", label: "Maple", swatch: "#d4b48c" },
+                          { id: "wood_ash", label: "Ash", swatch: "#c8b99e" },
+                          { id: "wood_ebony", label: "Ebony", swatch: "#2d2a2e" },
+                        ] as const
+                      ).map((w) => {
+                        const active = design.displaySettings.renderStyle === w.id;
+                        return (
+                          <button
+                            key={w.id}
+                            onClick={() => onSelectRenderStyle(w.id)}
+                            className={`px-2 py-1 rounded border text-[10px] font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                              active ? hudChipOn : hudChipOff
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-black/20"
+                              style={{ backgroundColor: w.swatch }}
+                            />
+                            {w.label}
+                          </button>
+                        );
+                      })}
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <button
+                          onClick={() => {
+                            const next = !stressConfig.woodStressOverlay;
+                            updateStress({
+                              woodStressOverlay: next,
+                              ...(next ? { showGrainFlow: true } : {}),
+                            });
+                          }}
+                          className={`px-2 py-1 rounded border text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
+                            stressConfig.woodStressOverlay ? hudChipOn : hudChipOff
+                          }`}
+                          title="Layer live Hankinson grain-angle bending stress over wood render (W)"
+                        >
+                          Grain Stress
+                        </button>
+                        {stressConfig.woodStressOverlay && (
+                          <button
+                            onClick={() => {
+                              setDockTab("stress");
+                              setDockOpen(true);
+                            }}
+                            className={`px-2 py-1 rounded text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${hudChipOff}`}
+                            title="Open consolidated Stress & Grain hub to tune angle, load, and overlay blend"
+                          >
+                            Tune →
+                          </button>
+                        )}
+                      </div>
+                      {isAcrylicTransparent && (
+                        <span className={`text-[9.5px] uppercase tracking-wider whitespace-nowrap ${hudMuted}`}>
+                          Acrylic · {Math.round(surfaceOpacity * 100)}%
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -4203,15 +5100,31 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                     </button>
                     <button
                       onClick={() => updateStress({ translucent: !stressConfig.translucent })}
-                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                         stressConfig.translucent ? hudChipOn : hudChipOff
                       }`}
                     >
                       Glass FEA
                     </button>
                     <button
+                      onClick={() => {
+                        setReviewMode("pbr");
+                        setSurfaceOpacity((op) => (op < 0.85 ? 1 : op));
+                        updateStress({
+                          woodStressOverlay: true,
+                          showGrainFlow: true,
+                        });
+                      }}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
+                        reviewMode === "pbr" && stressConfig.woodStressOverlay ? hudChipOn : hudChipOff
+                      }`}
+                      title="Show Hankinson bending stress layered directly over real wood PBR render"
+                    >
+                      Wood + Stress
+                    </button>
+                    <button
                       onClick={() => updateStress({ showAnalyticsPanel: !stressConfig.showAnalyticsPanel })}
-                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
                         stressConfig.showAnalyticsPanel ? hudChipOn : hudChipOff
                       }`}
                     >
@@ -4283,6 +5196,103 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                       className={`w-full ${hudAccentRange}`}
                     />
                   </label>
+                </div>
+
+                {/* Consolidated Hankinson Grain Angle & Wood Overlay Controls */}
+                <div className="flex flex-wrap items-center gap-4 pt-1.5">
+                  <label className="space-y-0.5 flex-1 min-w-[165px] max-w-[240px]">
+                    <div className={`flex justify-between text-[9.5px] tabular-nums ${hudMuted}`}>
+                      <span className="uppercase tracking-wider font-bold">Grain Angle</span>
+                      <span className="font-bold">
+                        {stressConfig.grainAngleDeg >= 0 ? "+" : ""}
+                        {Math.round(stressConfig.grainAngleDeg)}°
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="range"
+                        min="-45"
+                        max="45"
+                        step="1"
+                        value={stressConfig.grainAngleDeg}
+                        onChange={(e) =>
+                          updateStress({
+                            grainAngleDeg: parseInt(e.target.value, 10),
+                            showGrainFlow: true,
+                          })
+                        }
+                        className={`w-full cursor-pointer ${hudAccentRange}`}
+                      />
+                      <button
+                        onClick={() => updateStress({ grainAngleDeg: 0 })}
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap shrink-0 ${
+                          stressConfig.grainAngleDeg === 0 ? hudChipOn : hudChipOff
+                        }`}
+                        title="Align fibers straight along spoon spine"
+                      >
+                        0°
+                      </button>
+                      <button
+                        onClick={() => updateStress({ showGrainFlow: !stressConfig.showGrainFlow })}
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase whitespace-nowrap shrink-0 ${
+                          stressConfig.showGrainFlow ? hudChipOn : hudChipOff
+                        }`}
+                        title="Toggle 3D wood grain fiber lines"
+                      >
+                        Fibers
+                      </button>
+                    </div>
+                  </label>
+
+                  <label className="space-y-0.5 flex-1 min-w-[125px] max-w-[180px]">
+                    <div className={`flex justify-between text-[9.5px] tabular-nums ${hudMuted}`}>
+                      <span className="uppercase tracking-wider font-bold">Wood Overlay</span>
+                      <span className="font-bold">
+                        {Math.round((stressConfig.woodStressOpacity ?? 0.72) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1"
+                      step="0.02"
+                      value={stressConfig.woodStressOpacity ?? 0.72}
+                      onChange={(e) =>
+                        updateStress({ woodStressOpacity: parseFloat(e.target.value) })
+                      }
+                      className={`w-full cursor-pointer ${hudAccentRange}`}
+                    />
+                  </label>
+
+                  {stressSim && (
+                    <div className="flex items-center gap-3 ml-auto text-[9.5px] tabular-nums">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`uppercase text-[8.5px] ${hudMuted}`}>
+                          {stressConfig.ramp === "signed" ? "Comp / Tens" : "Low → MOR"}
+                        </span>
+                        <span
+                          className="inline-block w-16 h-2 rounded-sm"
+                          style={{ background: getStressRampCssGradient(stressConfig.ramp) }}
+                        />
+                      </div>
+                      <span
+                        className={`font-bold whitespace-nowrap ${
+                          stressSim.grainStrength.riskLevel === "high"
+                            ? "text-rose-500"
+                            : stressSim.grainStrength.riskLevel === "mild"
+                            ? "text-amber-600"
+                            : isLightStage
+                            ? "text-emerald-700"
+                            : "text-emerald-300"
+                        }`}
+                      >
+                        {stressSim.grainStrength.effMorMpa} MPa ({Math.round(stressSim.grainStrength.retentionPct)}%)
+                      </span>
+                      <span className={`font-bold whitespace-nowrap ${hudMuted}`}>
+                        SF {stressSim.activeSection.safetyFactor.toFixed(1)}×
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -4505,6 +5515,20 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
               : 0
           }
           collisionErrorCount={gcodeCollisionReport?.errorCount ?? 0}
+          clampHitCount={gcodeCollisionReport?.clampHits ?? 0}
+          visibleStockCount={visibleStockCount}
+          onAutoAvoidClamps={handleAutoAvoidClamps}
+          onExportBatch={handleExportBatchGcode}
+          onRequestExport={(proceed) => {
+            if (safetySummary.readyToCut) {
+              proceed();
+            } else {
+              setSafetyGatePending({
+                actionLabel: `Export ${gcodePostProcessor.toUpperCase()} G-Code (${activeStock?.originCode ?? "G54"})`,
+                proceed,
+              });
+            }
+          }}
           onClose={() => {
             traceSingleLayerEndRef.current = null;
             setGcodePlaying(false);
@@ -4512,6 +5536,73 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           }}
         />
       )}
+
+      {/* Real-Time Workpiece Clamp Collision Warning Indicator */}
+      {showGcodePreview &&
+        gcodeProgram &&
+        ((gcodeCollisionReport?.clampHits ?? 0) > 0 || liveClampCollision !== null) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed left-1/2 -translate-x-1/2 top-[56px] z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border font-mono text-[9.5px] uppercase whitespace-nowrap shadow-xl ${
+              liveClampCollision?.state === "intersect"
+                ? "bg-red-950/95 border-red-400 text-red-100"
+                : (gcodeCollisionReport?.clampHits ?? 0) > 0
+                ? "bg-[#1a0a0d]/95 border-red-500/75 text-red-200"
+                : "bg-[#1a1407]/95 border-amber-400/75 text-amber-200"
+            }`}
+          >
+            <ShieldAlert
+              className={`w-3.5 h-3.5 shrink-0 ${
+                liveClampCollision?.state === "intersect" || (gcodeCollisionReport?.clampHits ?? 0) > 0
+                  ? "text-red-400"
+                  : "text-amber-400"
+              }`}
+            />
+            <span className="font-bold tracking-[0.08em] tabular-nums">
+              {liveClampCollision?.state === "intersect"
+                ? `Intersecting ${liveClampCollision.label}`
+                : (gcodeCollisionReport?.clampHits ?? 0) > 0
+                ? `Clamp Collision · ${gcodeCollisionReport!.clampHits} Hit${gcodeCollisionReport!.clampHits === 1 ? "" : "s"}`
+                : `Near ${liveClampCollision!.label} · ${liveClampCollision!.clearanceMm.toFixed(1)}mm`}
+            </span>
+            {(gcodeCollisionReport?.clampHits ?? 0) > 0 && (
+              <>
+                <button
+                  onClick={() => {
+                    const ev = gcodeCollisionReport?.events.find((e) => e.kind === "clamp");
+                    if (!ev) return;
+                    setGcodePlaying(false);
+                    setGcodeIndex(ev.moveIndex);
+                    const m = gcodeProgram.moves[ev.moveIndex];
+                    if (m && gcodeLayerTraceEnabled) setGcodeActiveLayer(m.layerIndex);
+                    setShowCollisionMarkers(true);
+                  }}
+                  className="px-1.5 py-0.5 rounded border border-red-400/60 bg-red-500/20 hover:bg-red-500/35 text-red-100 text-[8.5px] font-bold"
+                >
+                  Jump
+                </button>
+                <button
+                  onClick={handleAutoAvoidClamps}
+                  className="px-1.5 py-0.5 rounded border border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-100 text-[8.5px] font-bold"
+                  title="Automatically raise conflicting moves above clamp keep-out envelopes"
+                >
+                  Auto-Avoid
+                </button>
+              </>
+            )}
+            <button
+              onClick={() => {
+                closeOtherTopPanels();
+                setShowTableBay(true);
+              }}
+              className="px-1.5 py-0.5 rounded border border-white/25 bg-white/10 hover:bg-white/20 text-white text-[8.5px] font-bold"
+              title="Change clamp style in Table Bay"
+            >
+              Clamps
+            </button>
+          </div>
+        )}
 
       {/* Floating Compact Mach3 DRO Readout Card */}
       {showGcodePreview && showMach3Dro && gcodeProgram && (
@@ -4589,6 +5680,56 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         />
       )}
 
+      {/* Floating Live Spec Sheet HUD (Top / Side / Front / Section A-A + PDF Export) */}
+      {showSpecPlate && (
+        <FloatingSpecSheetHUD
+          designName={design.metadata?.name || design.name || "Spoon Study"}
+          params={design.parameters}
+          topGeometry={design.topGeometry}
+          sectionT={tableSetup.crossSectionT}
+          stocks={tableSetup.stocks}
+          activeStock={activeStock}
+          allLocked={Boolean(tableSetup.lockStocksAndClamps)}
+          wood={getWoodStructuralRecord(cncInput.woodId || "wood_walnut")}
+          grainAngleDeg={stressConfig.grainAngleDeg || 0}
+          cncInput={cncInput}
+          cncResult={cncResult}
+          fabMetrics={fabMetrics}
+          stressSim={stressSim}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onChangeSectionT={(t) =>
+            updateTableSetup({ ...tableSetup, crossSectionT: t })
+          }
+          onToggleLockAll={() =>
+            updateTableSetup({
+              ...tableSetup,
+              lockStocksAndClamps: !tableSetup.lockStocksAndClamps,
+            })
+          }
+          onClose={() => setShowSpecPlate(false)}
+        />
+      )}
+
+      {/* Floating Best-Plane Text & Vector Carving Inserter HUD */}
+      {isEngravingHudOpen && (
+        <EngravingInserterHUD
+          params={design.parameters}
+          topGeometry={design.topGeometry}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onUpdate={updateHandleCustomization}
+          onOpenBatchQueue={() => {
+            setEngravingHudOpen(false);
+            setBatchModalOpen(true);
+          }}
+          onClose={() => setEngravingHudOpen(false)}
+        />
+      )}
+
+      {/* Full-Viewport Spreadsheet Batch Queue & Schematic Production Array Audit */}
+      <BatchArrayAuditModal />
+
       {/* Table Bay Manager (Origin Array Stocks, Per-Stock CNC Bits & Virtual Tools) */}
       {showTableBay && (
         <TableSetupDrawer
@@ -4597,7 +5738,35 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           isWarmMineral={isWarmMineral}
           onChange={updateTableSetup}
           onTriggerToolAction={triggerVirtualToolAction}
+          onOpenBatchExport={() => setShowBatchExportModal(true)}
           onClose={() => setShowTableBay(false)}
+        />
+      )}
+
+      {/* Batch G54-G59 Multi-Origin G-Code Export Modal */}
+      {showBatchExportModal && (
+        <BatchGcodeExportModal
+          stocks={tableSetup.stocks}
+          params={design.parameters}
+          topGeometry={design.topGeometry}
+          baseCncInput={cncInput}
+          initialPostProcessor={gcodePostProcessor}
+          initialSequence={gcodeSequence}
+          initialFinishStrategy={gcodeFinishStrategy}
+          originMode={gcodeOriginMode}
+          dustCollector={gcodeDustCollector}
+          midX={spoonMidX}
+          projectName={design.name || "spoon"}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onRequestExport={(actionLabel, proceed) => {
+            if (safetySummary.readyToCut) {
+              proceed();
+            } else {
+              setSafetyGatePending({ actionLabel, proceed });
+            }
+          }}
+          onClose={() => setShowBatchExportModal(false)}
         />
       )}
 
@@ -4626,6 +5795,28 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           }
           onOpenMach3Verify={() => triggerVirtualToolAction("dowel_jig")}
           onClose={() => setShowSafetyPanel(false)}
+        />
+      )}
+
+      {/* Safety Gate Warning Modal with Explicit Override */}
+      {safetyGatePending && (
+        <SafetyGateModal
+          actionLabel={safetyGatePending.actionLabel}
+          originCode={activeStock?.originCode ?? "G54"}
+          summary={safetySummary}
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onOpenSafety={() => {
+            setSafetyGatePending(null);
+            closeOtherTopPanels();
+            setShowSafetyPanel(true);
+          }}
+          onOverrideAndProceed={() => {
+            const fn = safetyGatePending.proceed;
+            setSafetyGatePending(null);
+            fn();
+          }}
+          onCancel={() => setSafetyGatePending(null)}
         />
       )}
 
@@ -4747,6 +5938,28 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           isLightStage={isLightStage}
           isWarmMineral={isWarmMineral}
           onClose={() => setShowWhatsNewModal(false)}
+        />
+      )}
+
+      {/* First-Time Maker Quick Guide & Keyboard Shortcuts Modal */}
+      {showQuickGuide && (
+        <QuickWalkthroughModal
+          isLightStage={isLightStage}
+          isWarmMineral={isWarmMineral}
+          onClose={() => setShowQuickGuide(false)}
+          onJumpToTab={(tab) => {
+            setDockTab(tab);
+            setDockOpen(true);
+            if (tab === "stress") {
+              setReviewMode("pbr");
+              setSurfaceOpacity((op) => (op < 0.85 ? 1 : op));
+              updateStress({ woodStressOverlay: true, showGrainFlow: true });
+            }
+          }}
+          onOpenBay={() => {
+            closeOtherTopPanels();
+            setShowTableBay(true);
+          }}
         />
       )}
 

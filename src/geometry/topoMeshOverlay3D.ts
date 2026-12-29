@@ -132,9 +132,9 @@ export function createTopoMeshOverlayGroup(
     const cGeo = new THREE.BufferGeometry();
     cGeo.setAttribute("position", new THREE.Float32BufferAttribute(contourPts, 3));
     const cMat = new THREE.LineBasicMaterial({
-      color: options.isWarmMineral ? 0x8a4f3f : options.isLightStage ? 0x0f172a : 0xf8fafc,
+      color: options.isWarmMineral ? 0x1e1411 : options.isLightStage ? 0x0f172a : 0xf8fafc,
       transparent: true,
-      opacity: options.isLightStage ? 0.42 : 0.44,
+      opacity: options.isLightStage ? 0.78 : 0.72,
       depthWrite: false,
     });
     const cLines = new THREE.LineSegments(cGeo, cMat);
@@ -143,13 +143,13 @@ export function createTopoMeshOverlayGroup(
     group.add(cLines);
   }
 
-  // 3. Sharp crease / chamfer edge detector highlight
+  // 3. Sharp crease / chamfer edge detector highlight (heavy india-ink edge)
   if (options.showEdgeSeam) {
-    const eGeo = new THREE.EdgesGeometry(geometry, 18);
+    const eGeo = new THREE.EdgesGeometry(geometry, 16);
     const eMat = new THREE.LineBasicMaterial({
-      color: options.isWarmMineral ? 0x4f352d : options.isLightStage ? 0x0284c7 : 0x38bdf8,
+      color: options.isWarmMineral ? 0x160f0d : options.isLightStage ? 0x0c131d : 0x7dd3fc,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.92,
       depthWrite: false,
     });
     const eLines = new THREE.LineSegments(eGeo, eMat);

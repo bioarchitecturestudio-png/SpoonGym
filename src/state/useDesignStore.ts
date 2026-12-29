@@ -7,6 +7,7 @@ import {
   DesignState,
   DimensionItem,
   DisplaySettings,
+  GeometryPath,
   HandleCustomization,
   HolePerforationItem,
   Point2D,
@@ -23,6 +24,7 @@ import {
   SubdividingPlane,
   SculptControlPoint3D,
 } from "../types/design";
+import { BatchSpoonItem } from "../types/batch";
 import { UTENSIL_PRESETS, getPresetById } from "../presets/utensilPresets";
 import { applySymmetryToPoint, generateParametricUtensilGeometry } from "../geometry/bezier";
 import { generateAutoDimensions } from "../dimensions/dimensionEngine";
@@ -35,6 +37,11 @@ import {
 } from "../geometry/spoonConcavity";
 import { getDefaultSurfacePattern } from "../geometry/surfacePatternEngine";
 import { getDefaultSculptState } from "../geometry/sculptMeshEngine";
+import {
+  autoFitCarvingToPlane,
+  DEFAULT_HANDLE_CUSTOMIZATION,
+  findBestCarvingPlane,
+} from "../geometry/engravingPlaneEngine";
 
 function createInitialDesign(presetId = "preset_classic_spoon"): DesignState {
   const preset = getPresetById(presetId);
@@ -139,8 +146,16 @@ interface DesignStoreState {
   historyEntries: DesignHistoryEntry[];
   historyIndex: number;
   activeHistoryNodeId: string;
+  compareHistoryNodeId: string | null;
+  compareMode: "overlay" | "side_by_side";
   historyBranchCounter: number;
   isHistoryTreeOpen: boolean;
+  isEngravingHudOpen: boolean;
+  isBatchModalOpen: boolean;
+  batchQueue: BatchSpoonItem[];
+  batchName: string;
+  batchOriginNodeId: string | null;
+  activeBatchItemId: string | null;
   activeTool: ToolMode;
   activePointId: string | null;
   activeHandleType: "point" | "in" | "out" | null;
@@ -216,8 +231,19 @@ interface DesignStoreState {
   ) => void;
   captureSnapshot: (label?: string) => void;
   jumpToHistoryNode: (nodeId: string) => void;
+  setCompareHistoryNodeId: (nodeId: string | null) => void;
+  setCompareMode: (mode: "overlay" | "side_by_side") => void;
+  forkBranchFromNode: (nodeId: string, branchName?: string) => void;
   resetToBaseNode: () => void;
   setHistoryTreeOpen: (open: boolean) => void;
+  setEngravingHudOpen: (open: boolean) => void;
+  setBatchModalOpen: (open: boolean) => void;
+  setBatchQueue: (items: BatchSpoonItem[], name: string, originNodeId: string) => void;
+  updateBatchItem: (id: string, patch: Partial<BatchSpoonItem>) => void;
+  autoFitBatchQueue: (topGeometry?: GeometryPath) => number;
+  reorderBatchItem: (id: string, direction: "up" | "down") => void;
+  removeBatchItem: (id: string) => void;
+  loadBatchItemToLab: (id: string) => void;
   undo: () => void;
   redo: () => void;
   jumpToHistoryEntry: (index: number) => void;
@@ -485,8 +511,16 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
     historyEntries: initialHistoryEntries,
     historyIndex: 0,
     activeHistoryNodeId: heroId,
+    compareHistoryNodeId: null,
+    compareMode: "overlay",
     historyBranchCounter: 2,
     isHistoryTreeOpen: true,
+    isEngravingHudOpen: false,
+    isBatchModalOpen: false,
+    batchQueue: [],
+    batchName: "Production Batch",
+    batchOriginNodeId: null,
+    activeBatchItemId: null,
     activeTool: "select",
     activePointId: null,
     activeHandleType: null,
@@ -627,8 +661,67 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
         undoStack: [JSON.parse(JSON.stringify(design)), ...undoStack.slice(0, 30)],
         redoStack: [],
         activePointId: null,
+        saveToastMessage: `Restored moment: ${target.action}`,
       });
+      setTimeout(() => {
+        if (get().saveToastMessage === `Restored moment: ${target.action}`) {
+          set({ saveToastMessage: null });
+        }
+      }, 2200);
       saveDraftToDb(restored);
+      ambientAudio.playClick();
+    },
+
+    setCompareHistoryNodeId: (nodeId: string | null) => {
+      set((state) => ({
+        compareHistoryNodeId: state.compareHistoryNodeId === nodeId ? null : nodeId,
+      }));
+    },
+
+    setCompareMode: (mode: "overlay" | "side_by_side") => {
+      set({ compareMode: mode });
+    },
+
+    forkBranchFromNode: (nodeId: string, branchName?: string) => {
+      const { historyEntries, historyBranchCounter } = get();
+      const origin = historyEntries.find((e) => e.id === nodeId);
+      if (!origin?.design) return;
+      const nextCounter = historyBranchCounter + 1;
+      const safeBranch = (branchName?.trim() || `branch-${nextCounter}`).slice(0, 28);
+      const now = Date.now();
+      const cloned: DesignState = JSON.parse(JSON.stringify(origin.design));
+      cloned.version = (cloned.version || 1) + 1;
+      cloned.name = `${cloned.name.split(" · ")[0]} · ${safeBranch}`;
+      cloned.updatedAt = new Date().toISOString();
+
+      const forkNode: DesignHistoryEntry = {
+        id: `hist_${now}_${Math.floor(Math.random() * 1000)}`,
+        parentId: origin.id,
+        branchName: safeBranch,
+        category: "snapshot",
+        createdAtMs: now,
+        timestamp: makeTimestamp(),
+        action: `Branch: ${safeBranch}`,
+        description: `Forked from ${origin.action} (${origin.branchName})`,
+        design: JSON.parse(JSON.stringify(cloned)),
+      };
+
+      const baseNodes = historyEntries.filter((e) => e.isBase);
+      const nonBase = historyEntries.filter((e) => !e.isBase).slice(0, 62);
+      set({
+        design: cloned,
+        historyEntries: [forkNode, ...nonBase, ...baseNodes],
+        historyIndex: 0,
+        activeHistoryNodeId: forkNode.id,
+        historyBranchCounter: nextCounter,
+        saveToastMessage: `Created branch "${safeBranch}" from ${origin.action}`,
+      });
+      setTimeout(() => {
+        if (get().saveToastMessage === `Created branch "${safeBranch}" from ${origin.action}`) {
+          set({ saveToastMessage: null });
+        }
+      }, 2600);
+      saveDraftToDb(cloned);
       ambientAudio.playClick();
     },
 
@@ -640,6 +733,201 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
 
     setHistoryTreeOpen: (open: boolean) => {
       set({ isHistoryTreeOpen: open, isPipelineHelperOpen: open });
+    },
+
+    setEngravingHudOpen: (open: boolean) => {
+      set({ isEngravingHudOpen: open });
+    },
+
+    setBatchModalOpen: (open: boolean) => {
+      set({ isBatchModalOpen: open });
+    },
+
+    setBatchQueue: (items: BatchSpoonItem[], name: string, originNodeId: string) => {
+      const { historyEntries, historyBranchCounter } = get();
+      const origin = historyEntries.find((e) => e.id === originNodeId) ?? historyEntries[0];
+      const nextCounter = historyBranchCounter + 1;
+      const safeName = (name.trim() || `batch-${nextCounter}`).slice(0, 32);
+
+      // Pin one clean summary branch node on the Action Tree for the entire batch
+      if (origin && items.length > 0) {
+        const now = Date.now();
+        const batchNode: DesignHistoryEntry = {
+          id: `hist_batch_${now}`,
+          parentId: origin.id,
+          branchName: safeName,
+          category: "snapshot",
+          createdAtMs: now,
+          timestamp: makeTimestamp(),
+          action: `${safeName} (${items.length})`,
+          description: `Batch queue forked from ${origin.action} · ${items.length} spoons`,
+          design: JSON.parse(JSON.stringify(origin.design)),
+        };
+        const baseNodes = historyEntries.filter((e) => e.isBase);
+        const nonBase = historyEntries.filter((e) => !e.isBase).slice(0, 62);
+        set({
+          batchQueue: items,
+          batchName: safeName,
+          batchOriginNodeId: origin.id,
+          activeBatchItemId: items[0]?.id ?? null,
+          historyEntries: [batchNode, ...nonBase, ...baseNodes],
+          historyBranchCounter: nextCounter,
+          activeHistoryNodeId: batchNode.id,
+        });
+      } else {
+        set({
+          batchQueue: items,
+          batchName: safeName,
+          batchOriginNodeId: originNodeId,
+          activeBatchItemId: items[0]?.id ?? null,
+        });
+      }
+    },
+
+    updateBatchItem: (id: string, patch: Partial<BatchSpoonItem>) => {
+      set((state) => ({
+        batchQueue: state.batchQueue.map((item) => {
+          if (item.id !== id) return item;
+          const next = { ...item, ...patch };
+          if (
+            patch.inscription !== undefined ||
+            patch.region !== undefined ||
+            patch.surface !== undefined ||
+            patch.technique !== undefined ||
+            patch.vectorPreset !== undefined
+          ) {
+            next.parameters = {
+              ...next.parameters,
+              handleCustomization: {
+                ...(next.parameters.handleCustomization as any),
+                enabled: true,
+                text: next.inscription,
+                targetRegion: next.region,
+                surfaceSide: next.surface,
+                technique: next.technique,
+                vectorPreset: next.vectorPreset ?? next.parameters.handleCustomization?.vectorPreset ?? "none",
+              },
+            };
+          }
+          return next;
+        }),
+      }));
+    },
+
+    autoFitBatchQueue: (topGeometry?: GeometryPath) => {
+      const state = get();
+      const refTopGeo = topGeometry ?? state.design.topGeometry;
+      let adjusted = 0;
+      const nextQueue = state.batchQueue.map((item) => {
+        const plane = findBestCarvingPlane(
+          item.parameters,
+          refTopGeo,
+          item.region,
+          item.surface
+        );
+        const result = autoFitCarvingToPlane(
+          item.inscription,
+          item.parameters.handleCustomization,
+          plane
+        );
+        if (!result.changed) return item;
+        adjusted++;
+        return {
+          ...item,
+          parameters: {
+            ...item.parameters,
+            handleCustomization: {
+              ...DEFAULT_HANDLE_CUSTOMIZATION,
+              ...(item.parameters.handleCustomization ?? {}),
+              enabled: true,
+              text: item.inscription,
+              targetRegion: item.region,
+              surfaceSide: item.surface,
+              technique: item.technique,
+              fontSizeMm: result.fontSizeMm,
+              letterSpacingMm: result.letterSpacingMm,
+            },
+          },
+        };
+      });
+      if (adjusted > 0) {
+        set({
+          batchQueue: nextQueue,
+          saveToastMessage: `Auto-fitted ${adjusted} batch name${adjusted === 1 ? "" : "s"} to best flat plane`,
+        });
+        setTimeout(() => {
+          if (get().saveToastMessage?.startsWith("Auto-fitted ")) {
+            set({ saveToastMessage: null });
+          }
+        }, 2600);
+      }
+      return adjusted;
+    },
+
+    reorderBatchItem: (id: string, direction: "up" | "down") => {
+      set((state) => {
+        const list = [...state.batchQueue];
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx < 0) return state;
+        const target = direction === "up" ? idx - 1 : idx + 1;
+        if (target < 0 || target >= list.length) return state;
+        [list[idx], list[target]] = [list[target], list[idx]];
+        return {
+          batchQueue: list.map((it, i) => ({ ...it, orderIndex: i + 1 })),
+        };
+      });
+    },
+
+    removeBatchItem: (id: string) => {
+      set((state) => ({
+        batchQueue: state.batchQueue
+          .filter((it) => it.id !== id)
+          .map((it, i) => ({ ...it, orderIndex: i + 1 })),
+        activeBatchItemId: state.activeBatchItemId === id ? null : state.activeBatchItemId,
+      }));
+    },
+
+    loadBatchItemToLab: (id: string) => {
+      const { batchQueue, design } = get();
+      const item = batchQueue.find((it) => it.id === id);
+      if (!item) return;
+
+      const params: DesignParameters = JSON.parse(JSON.stringify(item.parameters));
+      const { topGeometry, frontGeometry } = generateParametricUtensilGeometry(params);
+      const { stats, manufacturing } = computeDesignStats(params, item.woodId);
+      const autoDims = generateAutoDimensions(params, topGeometry, frontGeometry);
+
+      const nextDesign: DesignState = {
+        ...design,
+        name: `${item.sku} · ${item.inscription}`,
+        parameters: params,
+        topGeometry,
+        frontGeometry,
+        dimensions: autoDims,
+        displaySettings: {
+          ...design.displaySettings,
+          renderStyle: item.woodId,
+          viewMode: "2.5d",
+        },
+        designStats: stats,
+        manufacturingMetadata: manufacturing,
+        status: "CUSTOMIZED",
+        updatedAt: new Date().toISOString(),
+      };
+
+      set({
+        design: nextDesign,
+        activeBatchItemId: item.id,
+        isBatchModalOpen: false,
+        isEngravingHudOpen: true,
+        saveToastMessage: `Loaded ${item.sku} (${item.inscription}) onto Table Lab`,
+      });
+      setTimeout(() => {
+        if (get().saveToastMessage === `Loaded ${item.sku} (${item.inscription}) onto Table Lab`) {
+          set({ saveToastMessage: null });
+        }
+      }, 2600);
+      saveDraftToDb(nextDesign);
     },
 
     setDesign: (design: DesignState) => {
@@ -1602,34 +1890,38 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
     },
 
     updateHandleCustomization: (customization: Partial<HandleCustomization>) => {
-      const { design, pushHistory } = get();
+      const { design, recordActionNode } = get();
       const current = design.parameters.handleCustomization || {
         enabled: true,
-        text: "WOODCRAFT • ATELIER",
-        technique: "laser_marked" as const,
+        text: "STUDIO · 01",
+        technique: "carved" as const,
         fontId: "font_playfair",
-        fontFamily: "'Playfair Display', serif",
-        fontSizeMm: 6,
-        letterSpacingMm: 1.2,
+        fontFamily: "'Playfair Display', Georgia, serif",
+        fontSizeMm: 5.2,
+        letterSpacingMm: 0.9,
         alignment: "center" as const,
         verticalAlign: "center" as const,
         zone: "mid_handle" as const,
         offsetX: 0,
         offsetY: 0,
         rotationDeg: 0,
-        carveDepthMm: 1.0,
+        carveDepthMm: 0.85,
         charFinish: "charred_black" as const,
-        isUppercase: false,
+        isUppercase: true,
         isItalic: false,
         isBold: false,
+        targetRegion: "handle" as const,
+        surfaceSide: "upper" as const,
+        autoBestPlane: true,
+        contentType: "text" as const,
+        vectorPreset: "none" as const,
+        showPlaneGuide: false,
       };
 
       const nextCustomization: HandleCustomization = {
         ...current,
         ...customization,
       };
-
-      pushHistory("Update Customization", `Updated handle text: ${nextCustomization.text}`);
 
       const nextDesign: DesignState = {
         ...design,
@@ -1642,6 +1934,15 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
       };
 
       set({ design: nextDesign });
+      recordActionNode(
+        nextDesign,
+        nextCustomization.enabled
+          ? `Carve: ${(nextCustomization.text || nextCustomization.vectorPreset || "Mark").slice(0, 18)}`
+          : "Carve Off",
+        `${nextCustomization.targetRegion ?? "handle"} · ${nextCustomization.technique}`,
+        "pattern",
+        `engrave:${nextCustomization.targetRegion ?? "handle"}`
+      );
       saveDraftToDb(nextDesign);
     },
 

@@ -132,6 +132,13 @@ export interface HandleCustomization {
   isUppercase: boolean;
   isItalic: boolean;
   isBold: boolean;
+  targetRegion?: "handle" | "head" | "auto";
+  surfaceSide?: "upper" | "lower";
+  autoBestPlane?: boolean;
+  contentType?: "text" | "vector" | "both";
+  vectorPreset?: "none" | "leaf" | "wheat" | "diamond" | "wave" | "compass" | "custom_svg";
+  customSvgDataUrl?: string;
+  showPlaneGuide?: boolean;
 }
 
 export interface SpoonConcavityDefinition {
@@ -319,6 +326,21 @@ export type TableDeckTheme = "cockpit_alloy" | "atelier_wood" | "slate_grid";
 
 export type WorkOffsetOrigin = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";
 
+export type CockpitFocusPreset = "design" | "inspect" | "sim";
+
+export interface CustomCncToolItem {
+  id: string;
+  name: string;
+  toolType: "ball_nose" | "tapered_ball" | "upcut_spiral" | "downcut_spiral" | "compression" | "v_bit";
+  toolDiameterMm: number;
+  shankDiameterMm: number;
+  fluteLengthMm: number;
+  stickoutMm: number;
+  flutes: number;
+  recommendedRpm?: number;
+  recommendedFeedMmMin?: number;
+}
+
 export interface StockMachiningProfile {
   machineId: "desktop_3018" | "hobby_belt" | "prosumer_leadscrew" | "industrial_vfd";
   toolType: "ball_nose" | "tapered_ball" | "upcut_spiral" | "downcut_spiral" | "compression" | "v_bit";
@@ -328,6 +350,9 @@ export interface StockMachiningProfile {
   feedMmMin: number;
   stepoverPct: number;
   passDepthMm?: number;
+  stickoutMm?: number;
+  fluteLengthMm?: number;
+  customToolId?: string;
   dustCollectorOn?: boolean;
 }
 
@@ -351,6 +376,7 @@ export interface CustomStockItem {
   rotationDeg: number;
   isActive: boolean;
   visible?: boolean;
+  locked?: boolean;
   originCode?: WorkOffsetOrigin;
   clampStyle: TableClampStyle;
   machining?: StockMachiningProfile;
@@ -372,8 +398,12 @@ export interface TableSetupConfig {
   showTelemetryHud: boolean;
   showCrossSectionHud: boolean;
   shadeInactiveStocks?: boolean;
+  snapToGrid?: boolean;
+  lockStocksAndClamps?: boolean;
+  cockpitPreset?: CockpitFocusPreset;
   crossSectionT: number; // 0..1 longitudinal section plane
   safetyChecklist?: SafetyChecklistState;
+  customTools?: CustomCncToolItem[];
   stocks: CustomStockItem[];
   tools: CustomTableTool[];
 }

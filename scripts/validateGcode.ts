@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { buildGcodeToolpathProgram } from "../src/analysis/gcodeToolpathEngine";
+import {
+  buildBatchMultiOriginGcode,
+  buildGcodeToolpathProgram,
+  getPostProcessorExtension,
+} from "../src/analysis/gcodeToolpathEngine";
 import {
   applyFeedOverrideToProgram,
+  autoAvoidClampCollisions,
+  checkActiveMoveClampCollision,
   getStockClampBoxes,
   parseExternalGcodeFile,
   runGcodeCollisionCheck,
@@ -150,5 +156,304 @@ assert.ok(fastProg.estMinutes < baseProg.estMinutes, "150% override should cut c
 assert.ok(slowProg.estMinutes > baseProg.estMinutes, "50% override should raise cycle time");
 console.log(
   `PASS [4/4]: Feed override cycle time 50%=${slowProg.estMinutes}m | 100%=${baseProg.estMinutes}m | 150%=${fastProg.estMinutes}m`
+);
+
+// 5. Validate G54-G59 multi-origin headers & stock metadata
+for (const code of ["G54", "G55", "G56", "G59"] as const) {
+  for (const post of ["grbl", "mach3", "masso"] as const) {
+    const prog = buildGcodeToolpathProgram(
+      sampleParams,
+      undefined,
+      DEFAULT_CNC_CALC_INPUT,
+      cncResult,
+      "A",
+      110,
+      {
+        postProcessor: post,
+        finishStrategy: "raster",
+        originMode: "corner",
+        originCode: code,
+        clampStyle: "low_profile",
+        stockLabel: `Test Blank ${code}`,
+      }
+    );
+    assert.equal(prog.originCode, code);
+    assert.equal(prog.clampStyle, "low_profile");
+    assert.ok(prog.gcodeText.includes(code), `${post} header missing origin code ${code}`);
+    assert.ok(prog.gcodeText.includes(`Test Blank ${code}`), `${post} header missing stock label`);
+  }
+}
+console.log("PASS [5/6]: Multi-origin G54-G59 headers & stock metadata across GRBL, Mach3, and MASSO");
+
+// 6. Validate clampStyle collision differentiation (corner_l vs low_profile vs vacuum vs none)
+const cornerBoxes = getStockClampBoxes(baseProg.stockBounds, "corner_l");
+const lowBoxes = getStockClampBoxes(baseProg.stockBounds, "low_profile");
+const vacBoxes = getStockClampBoxes(baseProg.stockBounds, "vacuum");
+const noneBoxes = getStockClampBoxes(baseProg.stockBounds, "none");
+assert.equal(cornerBoxes.length, 4, "corner_l should return 4 clamp boxes");
+assert.equal(lowBoxes.length, 4, "low_profile should return 4 low clamp boxes");
+assert.ok(lowBoxes[0].maxY < cornerBoxes[0].maxY, "low_profile clamps must sit lower than corner_l");
+assert.equal(vacBoxes.length, 0, "vacuum pods sit underneath and must not block top cutter");
+assert.equal(noneBoxes.length, 0, "none clampStyle must return 0 boxes");
+
+const cornerHitReport = runGcodeCollisionCheck(badProg, undefined, undefined, "corner_l");
+const vacuumHitReport = runGcodeCollisionCheck(badProg, undefined, undefined, "vacuum");
+assert.ok(cornerHitReport.clampHits >= 1, "corner_l should catch the clamp hit");
+assert.equal(vacuumHitReport.clampHits, 0, "vacuum should not report corner clamp hits");
+console.log("PASS [6/6]: Clamp-style collision checks (corner_l, low_profile, vacuum, none)");
+
+// 7. Validate real-time active move clamp collision indicator
+const clamp0 = cornerBoxes[0];
+const cx = (clamp0.minX + clamp0.maxX) * 0.5;
+const cy = (clamp0.minY + clamp0.maxY) * 0.5;
+const cz = (clamp0.minZ + clamp0.maxZ) * 0.5;
+const baseMove = badProg.moves[0];
+
+const intersectHit = checkActiveMoveClampCollision(
+  { ...baseMove, x0: cx, y0: cy, z0: cz, x1: cx, y1: cy, z1: cz },
+  baseProg.stockBounds,
+  6.35,
+  "A",
+  "corner_l"
+);
+assert.equal(intersectHit?.state, "intersect", "Direct move inside clamp must return intersect");
+assert.equal(intersectHit?.clampId, clamp0.id, "Intersect must identify matching clampId");
+assert.equal(intersectHit?.clearanceMm, 0);
+
+const nearHit = checkActiveMoveClampCollision(
+  { ...baseMove, x0: clamp0.maxX + 6, y0: cy, z0: cz, x1: clamp0.maxX + 6, y1: cy, z1: cz },
+  baseProg.stockBounds,
+  6.35,
+  "A",
+  "corner_l"
+);
+assert.equal(nearHit?.state, "near", "Move within 6mm envelope must return near");
+assert.ok(nearHit && nearHit.clearanceMm > 0 && nearHit.clearanceMm < 6, "Near clearance should be between 0 and 6mm");
+
+const safeHit = checkActiveMoveClampCollision(
+  { ...baseMove, x0: 0, y0: 40, z0: 0, x1: 0, y1: 40, z1: 0 },
+  baseProg.stockBounds,
+  6.35,
+  "A",
+  "corner_l"
+);
+assert.equal(safeHit, null, "Clear move well above stock must return null");
+
+const vacHit = checkActiveMoveClampCollision(
+  { ...baseMove, x0: cx, y0: cy, z0: cz, x1: cx, y1: cy, z1: cz },
+  baseProg.stockBounds,
+  6.35,
+  "A",
+  "vacuum"
+);
+assert.equal(vacHit, null, "Vacuum clamp style must not trigger corner clamp collision warning");
+console.log("PASS [7/7]: Real-time active move clamp collision indicator (intersect, near, safe, vacuum)");
+
+// 8. Validate LinuxCNC (.ngc) & Marlin (.gcode) post-processors + dialect detection
+const linuxProg = buildGcodeToolpathProgram(
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  cncResult,
+  "A",
+  110,
+  { postProcessor: "linuxcnc", finishStrategy: "raster", originMode: "corner", dustCollector: true }
+);
+assert.equal(getPostProcessorExtension("linuxcnc"), "ngc");
+assert.ok(linuxProg.gcodeText.includes("G64 P0.05"), "LinuxCNC missing path blending G64");
+assert.ok(linuxProg.gcodeText.includes("M2"), "LinuxCNC missing M2 end");
+const marlinProg = buildGcodeToolpathProgram(
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  cncResult,
+  "A",
+  110,
+  { postProcessor: "marlin", finishStrategy: "raster", originMode: "corner", dustCollector: true }
+);
+assert.equal(getPostProcessorExtension("marlin"), "gcode");
+assert.ok(marlinProg.gcodeText.includes("M18"), "Marlin missing M18 stepper disable");
+assert.equal(
+  parseExternalGcodeFile(linuxProg.gcodeText, {
+    sequence: "A",
+    originMode: "corner",
+    stockBounds: linuxProg.stockBounds,
+    midX: 110,
+    toolDiaMm: 6.35,
+  }).postProcessor,
+  "linuxcnc"
+);
+assert.equal(
+  parseExternalGcodeFile(marlinProg.gcodeText, {
+    sequence: "A",
+    originMode: "corner",
+    stockBounds: marlinProg.stockBounds,
+    midX: 110,
+    toolDiaMm: 6.35,
+  }).postProcessor,
+  "marlin"
+);
+console.log("PASS [8/10]: LinuxCNC (.ngc) & Marlin (.gcode) generation + parser detection");
+
+// 9. Validate batch multi-origin G54-G59 export with M0 pauses (skipping hidden stocks)
+const batchStocks = [
+  {
+    id: "s1",
+    name: "Walnut Blank",
+    woodId: "wood_walnut",
+    lengthMm: 240,
+    widthMm: 68,
+    thicknessMm: 32,
+    offsetX: 0,
+    offsetZ: 0,
+    rotationDeg: 0,
+    isActive: true,
+    visible: true,
+    originCode: "G54" as const,
+    clampStyle: "corner_l" as const,
+  },
+  {
+    id: "s2",
+    name: "Hidden Oak",
+    woodId: "wood_oak",
+    lengthMm: 240,
+    widthMm: 68,
+    thicknessMm: 32,
+    offsetX: 0,
+    offsetZ: 120,
+    rotationDeg: 0,
+    isActive: false,
+    visible: false,
+    originCode: "G55" as const,
+    clampStyle: "corner_l" as const,
+  },
+  {
+    id: "s3",
+    name: "Cherry Blank",
+    woodId: "wood_cherry",
+    lengthMm: 240,
+    widthMm: 68,
+    thicknessMm: 30,
+    offsetX: 280,
+    offsetZ: 0,
+    rotationDeg: 0,
+    isActive: false,
+    visible: true,
+    originCode: "G56" as const,
+    clampStyle: "low_profile" as const,
+  },
+];
+const batch = buildBatchMultiOriginGcode(
+  batchStocks,
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  "A",
+  110,
+  { postProcessor: "mach3", finishStrategy: "raster", originMode: "corner", dustCollector: true }
+);
+assert.equal(batch.stockCount, 2, "Hidden stock should be skipped in batch export");
+assert.deepEqual(batch.origins, ["G54", "G56"]);
+assert.ok(batch.gcodeText.includes("M0"), "Batch export must include M0 pause between origins");
+assert.ok(batch.gcodeText.includes("G54") && batch.gcodeText.includes("G56"));
+assert.ok(!batch.gcodeText.includes("Hidden Oak"), "Hidden stock must not appear in batch output");
+console.log("PASS [9/10]: Batch G54-G59 export with M0 pauses (skips hidden stocks)");
+
+// 10. Validate one-click Auto-Avoid clamps & stickout deflection physics
+const avoidRes = autoAvoidClampCollisions(badProg, "corner_l", 22);
+assert.ok(avoidRes.adjustedMoves >= 1, "Auto-Avoid must lift at least one colliding move");
+const postAvoidReport = runGcodeCollisionCheck(avoidRes.program, undefined, undefined, "corner_l", 22);
+assert.equal(postAvoidReport.clampHits, 0, "Auto-Avoid must clear all clamp collisions");
+
+const shortStick = computeCncMachining({ ...DEFAULT_CNC_CALC_INPUT, stickoutMm: 16 }, sampleParams);
+const longStick = computeCncMachining({ ...DEFAULT_CNC_CALC_INPUT, stickoutMm: 52 }, sampleParams);
+assert.ok(
+  longStick.toolDeflectionMm > shortStick.toolDeflectionMm,
+  "Longer tool stickout must increase cantilever deflection"
+);
+assert.ok(shortStick.minWallThicknessMm > 0, "Min wall thickness must be positive");
+console.log(
+  `PASS [10/10]: Auto-Avoid cleared clamp hits (raised ${avoidRes.adjustedMoves} moves to Z${avoidRes.safeZMm}) + deflection (${shortStick.toolDeflectionMm}→${longStick.toolDeflectionMm}mm)`
+);
+
+// 11. Validate origin shift table headers, G10 L2 offsets, pauseBeforeFirstStock, and comment sanitization
+const batchModalTest = buildBatchMultiOriginGcode(
+  [batchStocks[0], batchStocks[2]],
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  "A",
+  110,
+  {
+    postProcessor: "linuxcnc",
+    finishStrategy: "raster",
+    originMode: "corner",
+    dustCollector: true,
+    pauseBeforeFirstStock: true,
+    pauseBetweenOrigins: true,
+    emitG10ShiftHeaders: true,
+    customPauseNote: "Probe Z(top); ok",
+  }
+);
+assert.ok(batchModalTest.gcodeText.includes("ORIGIN SHIFT TABLE"), "Batch header missing origin shift table");
+assert.ok(batchModalTest.gcodeText.includes("G10 L2 P1"), "Missing G10 L2 P1 shift header");
+assert.ok(batchModalTest.gcodeText.includes("G10 L2 P3"), "Missing G10 L2 P3 shift header for G56");
+assert.equal(batchModalTest.pauseCount, 2, "Expected 2 M0 pauses (before #1 and between #1/#2)");
+assert.ok(batchModalTest.sections.length === 2, "Expected 2 origin section metadata entries");
+assert.ok(batchModalTest.previewLines.length > 10, "Expected compact previewLines for modal");
+assert.ok(!batchModalTest.gcodeText.includes("Z(top); ok"), "G-code comment chars in custom note must be sanitized");
+
+const dupTest = buildBatchMultiOriginGcode(
+  [batchStocks[0], { ...batchStocks[2], originCode: "G54" as const }],
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  "A",
+  110,
+  { postProcessor: "grbl" }
+);
+assert.deepEqual(dupTest.duplicateOrigins, ["G54"], "Should flag duplicate origin codes");
+console.log("PASS [11/11]: Batch modal origin shift table, G10 L2 headers, M0 prompts & duplicate guard");
+
+// 12. Validate per-origin dwell overrides (G4 P / Marlin G4 S) & monotonic spindle speed ramps
+const rampTest = buildBatchMultiOriginGcode(
+  [batchStocks[0], batchStocks[2]],
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  "A",
+  110,
+  {
+    postProcessor: "grbl",
+    defaultDwellSec: 2.0,
+    perStockDwellSec: { s1: 1.5, s3: 4.0 },
+    spindleRampEnabled: true,
+    spindleRampSteps: 4,
+    spindleRampDurationSec: 4.0,
+  }
+);
+assert.ok(rampTest.gcodeText.includes("G4 P1.50"), "Missing s1 dwell G4 P1.50");
+assert.ok(rampTest.gcodeText.includes("G4 P4.00"), "Missing s3 dwell G4 P4.00");
+assert.equal(rampTest.sections[0].rampSteps.length, 4, "Expected 4 ramp steps");
+for (let i = 1; i < rampTest.sections[0].rampSteps.length; i++) {
+  assert.ok(
+    rampTest.sections[0].rampSteps[i].rpm >= rampTest.sections[0].rampSteps[i - 1].rpm,
+    "Spindle ramp steps must climb monotonically"
+  );
+}
+assert.ok(rampTest.totalDwellSec > 10, `Expected combined ramp+dwell > 10s, got ${rampTest.totalDwellSec}`);
+
+const marlinDwellTest = buildBatchMultiOriginGcode(
+  [batchStocks[0]],
+  sampleParams,
+  undefined,
+  DEFAULT_CNC_CALC_INPUT,
+  "A",
+  110,
+  { postProcessor: "marlin", defaultDwellSec: 3.5, spindleRampEnabled: false }
+);
+assert.ok(marlinDwellTest.gcodeText.includes("G4 S3.5"), "Marlin dwell must format as G4 S3.5");
+console.log(
+  `PASS [12/12]: Per-origin dwell (G4 P / Marlin G4 S) & 4-step spindle ramps (${rampTest.totalDwellSec}s total)`
 );
 console.log("ALL G-CODE VERIFICATION CHECKS PASSED");

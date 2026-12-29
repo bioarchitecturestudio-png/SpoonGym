@@ -115,10 +115,12 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 | **Transparent Movable Action History Tree** | Stable | Floating customizable window (tint, opacity, frame toggle, collapse, saved position) |
 | **3D Leader Annotations & Volume Metrics** | Stable | Live SVG callouts for volume, mass, area, stock waste, bowl mL & sanitized custom pins |
 | **Stress Simulation Heatmap & Section Bending HUD** | Stable | Euler-Bernoulli solver with live cross-section bowtie & iso-stress bands |
-| **Grain-Angle Strength Optimizer (Hankinson)** | Stable | Live `-45°..+45°` 3D wood fiber overlay synced to anisotropic $E(\theta)$ and $\text{MOR}(\theta)$ |
+| **Unified Matte Minimal UI & Quick Guide** | Stable | Consistent cotton-paper borderless drawers/modals, consolidated **Stress & Grain** hub (with live **Grain Stress** toggle kept directly on the default wood view), simplified `Tools` menu & 4-step **Quick Guide** (`?`) |
+| **Grain-Angle Strength Optimizer (Hankinson)** | Stable | Live `-45°..+45°` 3D wood fiber overlay and direct wood-render bending stress heatmap synced to anisotropic $E(\theta)$ and $\text{MOR}(\theta)$ |
 | **8-Species Wood Structural Dataset** | Stable | USDA *Wood Handbook* kiln-dried values synced to FEA & CNC calculator |
-| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | GRBL, Mach3 (`.tap`), and MASSO output; `Raster`/`Cross`/`Contour` strategies; `Pass`/`Quality`/`Feed`/`Z-Depth` color maps; `G54` origin, `M8` dust collector & corner fixture clamps |
-| **Mach3 Layer-by-Layer Trace, Collision Checker & External Import** | Stable | Translucent Z-slice plane, isolated/stacked layer stepper, external `.tap`/`.nc` parser (`G20`/`G91`/`G2`/`G3`), clamp/floor/rapid/gouge 3D beacons, floating Mach3 DRO with live feed override (`50%–150%`), shortcuts & `npm run test:gcode` |
+| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | GRBL, Mach3 (`.tap`), MASSO, LinuxCNC (`.ngc`), and Marlin (`.gcode`) output; `G54`–`G59` active & batch multi-origin export with `M0` pauses, per-origin dwell & simulated spindle ramps; `Raster`/`Cross`/`Contour`; `M8` dust collector & stock-matched fixture clamps |
+| **Mach3 Layer-by-Layer Trace, Collision Checker & External Import** | Stable | Translucent Z-slice plane, isolated/stacked layer stepper, external `.tap`/`.nc`/`.ngc`/`.gcode` parser (`G20`/`G91`/`G2`/`G3`), stickout-aware clamp-style collision checks, real-time 3D keep-out warning banner, one-click **Auto-Avoid Clamps**, floating Mach3 DRO with live feed override (`50%–150%`) & `npm run test:gcode` |
+| **Cockpit Multi-Origin Bay, Custom Bits & Safety Gate** | Stable | `Design`/`Inspect`/`Sim` focus presets, clickable & draggable `G54`–`G59` stock array with T-slot grid snapping (`5/10 mm`; `Shift` free), Custom CNC Bits library with stickout & JSON import/export, clickable virtual table tools, floating Telemetry (with live tool deflection & thin-wall alerts), permanent Section View, live Safety interlocks & pre-flight export gate with override |
 | **Smart Virtual Woodcraft Studio Context** | Stable | Procedural atelier workbench stage, USDA Hailwood-Horrobin EMC climate model, radial/tangential wood movement, and archetype craft alerts |
 | **Animated Subtractive Cutting Simulation** | Stable | Heightfield wood removal (`Solid`/`X-Ray`/`Ghost`) with cavity AO, chip spray & live removed cm³ |
 | **Local Zero-Token Fabrication Advisor** | Stable | 100% offline deterministic woodcraft/CNC checks, one-click fixes & PII-redacted compact agent brief |
@@ -126,8 +128,7 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 | **Watertight STL / OBJ / 3MF & CNC Shop Pack Export** | Stable | Binary STL, OBJ (welded normals + relief), 3MF w/ wood color & bundled `.zip` shop pack |
 | **Double-Sequence SVG, R12 DXF & Procedural PDF Export** | Stable | Ready for Easel, Carbide Create, LightBurn, VCarve, and Fusion 360 |
 | **JSON Project Save / Local Library / QR Fabrication Cards** | Stable | Browser-local persistence; no cloud lock-in |
-| **Multi-Machine G-Code Post-Processors (Mach3 / Masso / Marlin)** | Planned | Dialect presets beyond metric GRBL/LinuxCNC |
-| **Community Wood Library & Tooling Presets JSON Import** | Planned | Crowdsourced species & vendor bit libraries via GitHub PRs |
+| **Community Wood Library JSON Import** | Planned | Crowdsourced species libraries via GitHub PRs |
 
 *Note: Some auxiliary studio modules (e.g., workspace/admin templates and request inquiry flows) are present as optional UI scaffolds and do not impose licensing fees or lock any core local modeling/CAM features.*
 
@@ -201,6 +202,21 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 
 ---
 
+## Keyboard Shortcuts
+
+| Keys | Action |
+| :--- | :--- |
+| `1` / `2` / `3` / `4` | Switch camera to Iso, Top, Side, or Front |
+| `O` / `P` / `N` | Switch sculpt tool to Orbit, Pull/Push, or Pinch |
+| `W` | Toggle Hankinson **Grain Stress** overlay on wood render |
+| `S` | Toggle permanent **Section View** HUD |
+| `H` | Collapse or expand the bottom control dock |
+| `?` | Open or close the 4-step **Quick Guide** & shortcut sheet |
+
+*Shortcuts are automatically ignored when typing inside input fields or holding Ctrl/Cmd/Alt.*
+
+---
+
 ## Local Development
 
 ```bash
@@ -212,6 +228,10 @@ npm run dev
 
 # Type-check TypeScript
 npm run lint
+
+# Run automated verification checks (G-code + Hankinson/shortcuts)
+npm run test:gcode
+npm run test:app
 
 # Build for production
 npm run build

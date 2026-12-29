@@ -6,7 +6,10 @@ import {
   GcodeProgram,
 } from "../analysis/gcodeToolpathEngine";
 import { CncToolType } from "../analysis/cncMachiningCalculator";
-import { GcodeCollisionReport } from "../analysis/gcodeVerificationEngine";
+import {
+  GcodeCollisionReport,
+  getStockClampBoxes,
+} from "../analysis/gcodeVerificationEngine";
 
 export type GcodeColorMode = "pass" | "quality" | "feed" | "depth";
 
@@ -738,7 +741,8 @@ export function createGcodePreview3DGroup(
 export function syncGcodeCollisionMarkers(
   handles: GcodePreviewHandles,
   report: GcodeCollisionReport | null,
-  showMarkers: boolean
+  showMarkers: boolean,
+  program?: GcodeProgram | null
 ): void {
   const cg = handles.collisionGroup;
   const oldGeos = new Set<THREE.BufferGeometry>();
@@ -814,6 +818,41 @@ export function syncGcodeCollisionMarkers(
     ring.position.set(ev.x, ev.y + 0.3, ev.z);
     ring.renderOrder = 15;
     cg.add(ring);
+  }
+
+  // Render exact red keep-out boundary cages around intersected clamp boxes
+  if (program && report.collidingClampIds.length > 0) {
+    const boxes = getStockClampBoxes(program.stockBounds, program.clampStyle ?? "corner_l");
+    const hitSet = new Set(report.collidingClampIds);
+    const zoneMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: 0xff4d4d,
+      transparent: true,
+      opacity: 0.9,
+    });
+    for (const box of boxes) {
+      if (!hitSet.has(box.id)) continue;
+      const sx = box.maxX - box.minX;
+      const sy = box.maxY - box.minY;
+      const sz = box.maxZ - box.minZ;
+      const cx = (box.minX + box.maxX) * 0.5;
+      const cy = (box.minY + box.maxY) * 0.5;
+      const cz = (box.minZ + box.maxZ) * 0.5;
+      const geo = new THREE.BoxGeometry(sx, sy, sz);
+      const fill = new THREE.Mesh(geo, zoneMat);
+      fill.position.set(cx, cy, cz);
+      fill.renderOrder = 14;
+      cg.add(fill);
+      const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
+      wire.position.set(cx, cy, cz);
+      wire.renderOrder = 15;
+      cg.add(wire);
+    }
   }
 }
 

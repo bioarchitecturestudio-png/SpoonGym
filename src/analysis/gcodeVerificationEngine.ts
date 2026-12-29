@@ -12,7 +12,7 @@ import {
 } from "./gcodeToolpathEngine";
 import { CncCalculatorInput } from "./cncMachiningCalculator";
 import { evaluateSpoonSurfaceHeight } from "../geometry/sculptMeshEngine";
-import { DesignParameters, GeometryPath } from "../types/design";
+import { DesignParameters, GeometryPath, TableClampStyle } from "../types/design";
 import { getWoodStructuralRecord } from "../materials/woodStructuralDataset";
 
 export type GcodeCollisionKind = "clamp" | "floor" | "rapid_strike" | "gouge";
@@ -75,17 +75,42 @@ const INCH_TO_MM = 25.4;
  * Single-source-of-truth world-space AABBs for the 4 anodized CNC corner hold-down clamps.
  * Shared by both 3D clamp mesh construction and collision detection.
  */
-export function getStockClampBoxes(bounds: GcodeProgram["stockBounds"]): StockClampBox[] {
-  const yTop = bounds.topY + 2.1;
-  const footH = Math.max(8, bounds.topY - bounds.bottomY + 4);
-  const centerX = (bounds.minX + bounds.maxX) * 0.5;
+export function getStockClampBoxes(
+  bounds: GcodeProgram["stockBounds"],
+  clampStyle: TableClampStyle = "corner_l"
+): StockClampBox[] {
+  if (clampStyle === "none" || clampStyle === "vacuum") {
+    return [];
+  }
 
+  const centerX = (bounds.minX + bounds.maxX) * 0.5;
   const corners: Array<[number, number, number, string]> = [
     [bounds.minX, bounds.minZ, -1, "Front-Left"],
     [bounds.maxX, bounds.minZ, -1, "Front-Right"],
     [bounds.minX, bounds.maxZ, 1, "Back-Left"],
     [bounds.maxX, bounds.maxZ, 1, "Back-Right"],
   ];
+
+  if (clampStyle === "low_profile") {
+    return corners.map(([cx, cz, zSign], idx) => {
+      const xSign = cx < centerX ? -1 : 1;
+      const gx = cx + xSign * 1.5;
+      const gz = cz + zSign * 1.5;
+      return {
+        id: idx,
+        label: `Low-Profile Clamp ${idx + 1} (${corners[idx][3]})`,
+        minX: gx - 5.5,
+        maxX: gx + 5.5,
+        minY: bounds.bottomY,
+        maxY: bounds.bottomY + 4.8,
+        minZ: gz - 3.2,
+        maxZ: gz + 3.2,
+      };
+    });
+  }
+
+  const yTop = bounds.topY + 2.1;
+  const footH = Math.max(8, bounds.topY - bounds.bottomY + 4);
 
   return corners.map(([cx, cz, zSign], idx) => {
     const xSign = cx < centerX ? -1 : 1;
@@ -147,19 +172,95 @@ function pointSegDistAabbHit(
   return false;
 }
 
+export interface LiveClampCollisionState {
+  state: "intersect" | "near";
+  clampId: number;
+  label: string;
+  clearanceMm: number;
+}
+
+/**
+ * Fast O(4) real-time check returning whether a single active CNC move intersects
+ * or passes within a 6 mm caution envelope around any workpiece clamp boundary.
+ */
+export function checkActiveMoveClampCollision(
+  move: GcodeMove | undefined,
+  stockBounds: GcodeProgram["stockBounds"],
+  toolDiaMm: number,
+  sequence: GcodeSequence,
+  clampStyle: TableClampStyle = "corner_l",
+  stickoutMm = 22
+): LiveClampCollisionState | null {
+  if (!move) return null;
+  const boxes = getStockClampBoxes(stockBounds, clampStyle);
+  if (boxes.length === 0) return null;
+
+  const isSeqB = sequence === "B";
+  const toolR = Math.max(0.5, toolDiaMm * 0.5);
+  const effStickout = Math.max(12, Math.min(80, stickoutMm));
+  const colletOffset = isSeqB ? -effStickout : effStickout;
+
+  for (const box of boxes) {
+    if (
+      pointSegDistAabbHit(move.x0, move.y0, move.z0, move.x1, move.y1, move.z1, box, toolR) ||
+      pointSegDistAabbHit(
+        move.x0,
+        move.y0 + colletOffset,
+        move.z0,
+        move.x1,
+        move.y1 + colletOffset,
+        move.z1,
+        box,
+        6.8
+      )
+    ) {
+      return {
+        state: "intersect",
+        clampId: box.id,
+        label: box.label,
+        clearanceMm: 0,
+      };
+    }
+  }
+
+  // Check 6 mm caution envelope around active move endpoint
+  let closest: LiveClampCollisionState | null = null;
+  let bestDist = 6.0;
+  for (const box of boxes) {
+    const dx = Math.max(box.minX - move.x1, 0, move.x1 - box.maxX);
+    const dy = Math.max(box.minY - move.y1, 0, move.y1 - box.maxY);
+    const dz = Math.max(box.minZ - move.z1, 0, move.z1 - box.maxZ);
+    const dist = Math.hypot(dx, dy, dz) - toolR;
+    if (dist < bestDist) {
+      bestDist = dist;
+      closest = {
+        state: "near",
+        clampId: box.id,
+        label: box.label,
+        clearanceMm: Math.max(0, Number(dist.toFixed(1))),
+      };
+    }
+  }
+  return closest;
+}
+
 /**
  * Deterministic pre-flight collision, spoilboard floor, rapid-strike, and gouge checker.
  */
 export function runGcodeCollisionCheck(
   program: GcodeProgram,
   params?: DesignParameters,
-  topGeometry?: GeometryPath
+  topGeometry?: GeometryPath,
+  clampStyle?: TableClampStyle,
+  stickoutMm?: number
 ): GcodeCollisionReport {
   const events: GcodeCollisionEvent[] = [];
-  const clampBoxes = getStockClampBoxes(program.stockBounds);
+  const effectiveClampStyle = clampStyle ?? program.clampStyle ?? "corner_l";
+  const clampBoxes = getStockClampBoxes(program.stockBounds, effectiveClampStyle);
   const collidingClamps = new Set<number>();
   const toolR = Math.max(0.5, program.toolDiaMm * 0.5);
   const isSeqB = program.sequence === "B";
+  const effStickout = Math.max(12, Math.min(80, stickoutMm ?? program.stickoutMm ?? 22));
   const surfSide: "upper" | "lower" = isSeqB ? "lower" : "upper";
   const L = params ? Math.max(80, params.overallLength || 220) : 220;
   const midX = -program.stockBounds.minX * 0.5 + program.stockBounds.maxX * 0.5 - L * 0.5;
@@ -189,10 +290,10 @@ export function runGcodeCollisionCheck(
         pointSegDistAabbHit(m.x0, m.y0, m.z0, m.x1, m.y1, m.z1, box, toolR) ||
         pointSegDistAabbHit(
           m.x0,
-          m.y0 + (isSeqB ? -22 : 22),
+          m.y0 + (isSeqB ? -effStickout : effStickout),
           m.z0,
           m.x1,
-          m.y1 + (isSeqB ? -22 : 22),
+          m.y1 + (isSeqB ? -effStickout : effStickout),
           m.z1,
           box,
           6.8
@@ -385,6 +486,165 @@ export function applyFeedOverrideToProgram(
   };
 }
 
+export interface AutoAvoidResult {
+  program: GcodeProgram;
+  adjustedMoves: number;
+  safeZMm: number;
+  reroutedClamps: number;
+}
+
+/**
+ * One-click Auto-Avoid clamps and safe retract fix: lifts moves that intersect or pass
+ * inside expanded workpiece clamp envelopes up to a guaranteed safe clearance plane,
+ * updates CNC Z coordinates, cumulative distance/time, and regenerated G-code text.
+ */
+export function autoAvoidClampCollisions(
+  program: GcodeProgram,
+  clampStyle?: TableClampStyle,
+  stickoutMm?: number
+): AutoAvoidResult {
+  const effectiveClampStyle = clampStyle ?? program.clampStyle ?? "corner_l";
+  const boxes = getStockClampBoxes(program.stockBounds, effectiveClampStyle);
+  if (boxes.length === 0 || program.moves.length === 0) {
+    return { program, adjustedMoves: 0, safeZMm: program.safeZMm, reroutedClamps: 0 };
+  }
+
+  const isSeqB = program.sequence === "B";
+  const toolR = Math.max(0.5, program.toolDiaMm * 0.5);
+  const effStickout = Math.max(12, Math.min(80, stickoutMm ?? program.stickoutMm ?? 22));
+  const padClearMm = 5.5;
+  const maxClampY = Math.max(...boxes.map((b) => b.maxY));
+  const minClampY = Math.min(...boxes.map((b) => b.minY));
+  const safeWorldY = isSeqB
+    ? Math.min(program.stockBottomY - Math.max(program.safeZMm, 8), minClampY - padClearMm)
+    : Math.max(program.stockTopY + Math.max(program.safeZMm, 8), maxClampY + padClearMm);
+  const newSafeZMm = Number(
+    (isSeqB ? program.stockBottomY - safeWorldY : safeWorldY - program.stockTopY).toFixed(2)
+  );
+
+  const reroutedClampIds = new Set<number>();
+  let adjustedMoves = 0;
+  let cumDistMm = 0;
+  let cumTimeSec = 0;
+  let zMaxMm = Math.max(program.zMaxMm, newSafeZMm);
+  let prevX = program.moves[0].x0;
+  let prevY = program.moves[0].y0;
+  let prevZ = program.moves[0].z0;
+
+  const isMoveHittingClamp = (
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number
+  ): number[] => {
+    const hits: number[] = [];
+    for (const box of boxes) {
+      const hitTip = pointSegDistAabbHit(x0, y0, z0, x1, y1, z1, box, toolR + 1.0);
+      const hitCollet = pointSegDistAabbHit(
+        x0,
+        y0 + (isSeqB ? -effStickout : effStickout),
+        z0,
+        x1,
+        y1 + (isSeqB ? -effStickout : effStickout),
+        z1,
+        box,
+        7.8
+      );
+      if (hitTip || hitCollet) hits.push(box.id);
+    }
+    return hits;
+  };
+
+  const nextMoves: GcodeMove[] = program.moves.map((m) => {
+    let nx1 = m.x1;
+    let ny1 = m.y1;
+    let nz1 = m.z1;
+    let changed = false;
+
+    const hits = isMoveHittingClamp(prevX, prevY, prevZ, nx1, ny1, nz1);
+    if (hits.length > 0) {
+      hits.forEach((id) => reroutedClampIds.add(id));
+      ny1 = safeWorldY;
+      changed = true;
+    } else if (m.kind === "rapid") {
+      // Also raise low rapid traverses above clamp plane
+      const isLow = isSeqB ? ny1 > safeWorldY + 0.1 : ny1 < safeWorldY - 0.1;
+      if (isLow) {
+        ny1 = safeWorldY;
+        changed = true;
+      }
+    }
+
+    const cncZ = Number((isSeqB ? program.stockBottomY - ny1 : ny1 - program.stockTopY).toFixed(2));
+    if (cncZ > zMaxMm) zMaxMm = cncZ;
+
+    const dist = Math.hypot(nx1 - prevX, ny1 - prevY, nz1 - prevZ);
+    cumDistMm += dist;
+    cumTimeSec += (dist / Math.max(1, m.feedMmMin)) * 60;
+
+    let gcodeText = m.gcodeText;
+    if (changed) {
+      adjustedMoves++;
+      if (/Z-?\d*\.?\d+/.test(gcodeText)) {
+        gcodeText = gcodeText.replace(/Z-?\d*\.?\d+/, `Z${cncZ.toFixed(2)}`);
+      }
+    }
+
+    const out: GcodeMove = {
+      ...m,
+      x0: prevX,
+      y0: prevY,
+      z0: prevZ,
+      x1: nx1,
+      y1: ny1,
+      z1: nz1,
+      cncZ,
+      distanceMm: dist,
+      cumDistMm,
+      cumTimeSec,
+      gcodeText,
+    };
+    prevX = nx1;
+    prevY = ny1;
+    prevZ = nz1;
+    return out;
+  });
+
+  const warningMsg =
+    adjustedMoves > 0
+      ? `Auto-Avoid raised ${adjustedMoves} move${adjustedMoves === 1 ? "" : "s"} to safe Z ${newSafeZMm.toFixed(1)} mm.`
+      : `Safe Z clearance verified at ${newSafeZMm.toFixed(1)} mm.`;
+
+  const warnings = [
+    ...program.warnings.filter((w) => !w.startsWith("Auto-Avoid") && !w.startsWith("Low safe Z")),
+    warningMsg,
+  ];
+
+  const gcodeText = [
+    ...program.headerLines,
+    ...nextMoves.map((mv) => mv.gcodeText),
+    ...program.footerLines,
+  ].join("\n");
+
+  return {
+    program: {
+      ...program,
+      moves: nextMoves,
+      safeZMm: newSafeZMm,
+      zMaxMm: Number(zMaxMm.toFixed(2)),
+      totalDistMm: Number(cumDistMm.toFixed(1)),
+      estMinutes: Number((cumTimeSec / 60).toFixed(1)),
+      warnings,
+      gcodeText,
+    },
+    adjustedMoves,
+    safeZMm: newSafeZMm,
+    reroutedClamps: reroutedClampIds.size,
+  };
+}
+
 function sanitizeComment(raw: string): string {
   return raw.replace(/[\x00-\x1f\x7f<>]/g, "").trim().slice(0, 80);
 }
@@ -418,7 +678,9 @@ export function parseExternalGcodeFile(
 
   // Detect dialect automatically from file contents
   let postProcessor: GcodePostProcessor = "grbl";
-  if (/\bO\d{3,5}\b|\bM30\b|\bG43\b|\bN\d+\s+G/i.test(rawText)) postProcessor = "mach3";
+  if (/\bG64\b|\bM2\b/i.test(rawText)) postProcessor = "linuxcnc";
+  else if (/\bM18\b|\bM84\b|\bM104\b/i.test(rawText)) postProcessor = "marlin";
+  else if (/\bO\d{3,5}\b|\bG43\b|\bN\d+\s+G/i.test(rawText)) postProcessor = "mach3";
   else if (/\bG54\b.*T\d+\s*M6/i.test(rawText)) postProcessor = "masso";
 
   // Modal CNC state

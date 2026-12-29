@@ -1,4 +1,4 @@
-import { DesignParameters, GeometryPath } from "../types/design";
+import { CustomCncToolItem, DesignParameters, GeometryPath } from "../types/design";
 import { evaluateSpoonSurfaceHeight } from "../geometry/sculptMeshEngine";
 import {
   getWoodStructuralRecord,
@@ -163,6 +163,8 @@ export interface CncCalculatorInput {
   spindleKw: number;
   stepdownMm: number;
   stepoverPct: number; // 4..60% of tool diameter
+  stickoutMm?: number; // exposed tool projection below collet
+  shankDiameterMm?: number;
   showProgressivePath: boolean;
   pathStage: "all" | "rough" | "semi" | "finish";
 }
@@ -178,9 +180,62 @@ export const DEFAULT_CNC_CALC_INPUT: CncCalculatorInput = {
   spindleKw: 1.0,
   stepdownMm: 1.8,
   stepoverPct: 12,
+  stickoutMm: 22,
+  shankDiameterMm: 6.35,
   showProgressivePath: false,
   pathStage: "all",
 };
+
+export const DEFAULT_CUSTOM_CNC_TOOLS: CustomCncToolItem[] = [
+  {
+    id: "bit_ball_635",
+    name: "1/4\" Ball Nose",
+    toolType: "ball_nose",
+    toolDiameterMm: 6.35,
+    shankDiameterMm: 6.35,
+    fluteLengthMm: 20,
+    stickoutMm: 28,
+    flutes: 2,
+    recommendedRpm: 16000,
+    recommendedFeedMmMin: 2200,
+  },
+  {
+    id: "bit_taper_15",
+    name: "1.5mm Tapered Ball",
+    toolType: "tapered_ball",
+    toolDiameterMm: 1.5,
+    shankDiameterMm: 6.35,
+    fluteLengthMm: 15,
+    stickoutMm: 24,
+    flutes: 2,
+    recommendedRpm: 18000,
+    recommendedFeedMmMin: 1600,
+  },
+  {
+    id: "bit_upcut_635",
+    name: "1/4\" Upcut Rougher",
+    toolType: "upcut_spiral",
+    toolDiameterMm: 6.35,
+    shankDiameterMm: 6.35,
+    fluteLengthMm: 22,
+    stickoutMm: 26,
+    flutes: 2,
+    recommendedRpm: 15000,
+    recommendedFeedMmMin: 2600,
+  },
+  {
+    id: "bit_vbit_60",
+    name: "60° V-Groove Bit",
+    toolType: "v_bit",
+    toolDiameterMm: 6.35,
+    shankDiameterMm: 6.35,
+    fluteLengthMm: 12,
+    stickoutMm: 18,
+    flutes: 2,
+    recommendedRpm: 16000,
+    recommendedFeedMmMin: 1400,
+  },
+];
 
 export type ChipQualityStatus = "rubbing" | "optimal" | "aggressive" | "overload";
 
@@ -201,6 +256,10 @@ export interface CncCalculationResult {
   mrrCm3Min: number;
   cuttingPowerKw: number;
   spindleLoadPct: number;
+  toolDeflectionMm: number; // Cantilever beam deflection at cutter tip
+  deflectionStatus: "ok" | "caution" | "high";
+  minWallThicknessMm: number;
+  thinWallStatus: "ok" | "caution" | "thin";
   stepoverMm: number;
   estMinutesSeqA: number;
   estMinutesSeqB: number;
@@ -287,6 +346,31 @@ export function computeCncMachining(
   const cuttingPowerKw = (mrrCm3Min * 1000 * wood.specificCuttingEnergyWsMm3) / 60000;
   const spindleLoadPct = (cuttingPowerKw / spindleKw) * 100;
 
+  // Tool deflection estimate: cantilever beam δ = (F_t * L^3) / (3 * E * I)
+  // Solid carbide E ≈ 580 GPa (580,000 N/mm²), effective diameter blends shank & core flute
+  const stickoutMm = Math.max(8, Math.min(80, input.stickoutMm ?? 22));
+  const effDiaMm = Math.max(
+    0.5,
+    Math.min(25.4, (input.shankDiameterMm ?? D) * 0.35 + D * 0.65 * 0.82)
+  );
+  const vcMSec = Math.max(0.5, surfaceSpeedMMin / 60);
+  const cuttingForceN = Math.max(0.5, (cuttingPowerKw * 1000) / vcMSec);
+  const momentI = (Math.PI * Math.pow(effDiaMm, 4)) / 64;
+  const toolDeflectionMm = Math.min(
+    2.5,
+    (cuttingForceN * Math.pow(stickoutMm, 3)) / (3 * 580000 * Math.max(1e-4, momentI))
+  );
+  const deflectionStatus: CncCalculationResult["deflectionStatus"] =
+    toolDeflectionMm > 0.12 ? "high" : toolDeflectionMm > 0.04 ? "caution" : "ok";
+
+  // Thin-wall check across bowl shell, handle thickness, and neck width
+  const bowlShellMm = params.spoonConcavity?.wallThickness ?? params.wallThickness ?? Math.max(2.6, (params.handleThickness || 7) * 0.52);
+  const handleThkMm = Math.max(1.5, params.handleThickness || 7);
+  const neckRatioWall = Math.max(2, (params.neckWidth || 12) * 0.32);
+  const minWallThicknessMm = Number(Math.min(bowlShellMm, handleThkMm, neckRatioWall).toFixed(1));
+  const thinWallStatus: CncCalculationResult["thinWallStatus"] =
+    minWallThicknessMm < 2.2 ? "thin" : minWallThicknessMm < 3.2 ? "caution" : "ok";
+
   // Evaluate chipsize health & quality band
   let qualityStatus: ChipQualityStatus = "optimal";
   let qualityLabel = "Optimal Mirror Chip";
@@ -363,6 +447,10 @@ export function computeCncMachining(
     mrrCm3Min: Number(mrrCm3Min.toFixed(2)),
     cuttingPowerKw: Number(cuttingPowerKw.toFixed(2)),
     spindleLoadPct: Math.min(180, Math.round(spindleLoadPct)),
+    toolDeflectionMm: Number(toolDeflectionMm.toFixed(3)),
+    deflectionStatus,
+    minWallThicknessMm,
+    thinWallStatus,
     stepoverMm: Number(stepoverMm.toFixed(2)),
     estMinutesSeqA,
     estMinutesSeqB,

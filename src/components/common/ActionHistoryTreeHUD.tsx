@@ -3,6 +3,8 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  GitBranchPlus,
+  GitCompare,
   BookmarkPlus,
   RotateCcw,
   ChevronRight,
@@ -12,11 +14,12 @@ import {
   Box,
   PenTool,
   FileDown,
-  Sliders,
+  LayoutGrid,
   Layers,
   Circle,
   Palette,
   GripHorizontal,
+  Type,
 } from "lucide-react";
 import {
   useDesignStore,
@@ -176,15 +179,23 @@ export const ActionHistoryTreeHUD: React.FC = () => {
   const {
     historyEntries,
     activeHistoryNodeId,
+    compareHistoryNodeId,
+    compareMode,
     isHistoryTreeOpen,
     design,
     jumpToHistoryNode,
+    setCompareHistoryNodeId,
+    setCompareMode,
+    forkBranchFromNode,
     resetToBaseNode,
     captureSnapshot,
     setHistoryTreeOpen,
     setPresetModalOpen,
     setViewMode,
-    setAssistantModalOpen,
+    setEngravingHudOpen,
+    isEngravingHudOpen,
+    setBatchModalOpen,
+    batchQueue,
     setPdfModalOpen,
   } = useDesignStore();
 
@@ -193,6 +204,8 @@ export const ActionHistoryTreeHUD: React.FC = () => {
   const [baseExpanded, setBaseExpanded] = useState(true);
   const [branchFilter, setBranchFilter] = useState<string>("all");
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [forkingNodeId, setForkingNodeId] = useState<string | null>(null);
+  const [forkNameDraft, setForkNameDraft] = useState("");
   const [isLight, setIsLight] = useState<boolean>(() => {
     if (typeof document === "undefined") return true;
     return document.documentElement.dataset.studioPolarity !== "dark";
@@ -428,6 +441,49 @@ export const ActionHistoryTreeHUD: React.FC = () => {
             />
           )}
 
+          {!isActive && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setCompareHistoryNodeId(node.id);
+              }}
+              className={`p-0.5 rounded transition-opacity shrink-0 ${
+                compareHistoryNodeId === node.id
+                  ? isLightEffective
+                    ? "opacity-100 bg-sky-700 text-white"
+                    : "opacity-100 bg-sky-400 text-slate-950"
+                  : isLightEffective
+                    ? "opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-slate-900/12"
+                    : "opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white/18"
+              }`}
+              title={
+                compareHistoryNodeId === node.id
+                  ? "Stop comparing this branch in 3D"
+                  : "Compare this branch as a 3D ghost overlay"
+              }
+            >
+              <GitCompare className="w-2.5 h-2.5" />
+            </button>
+          )}
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setForkingNodeId(forkingNodeId === node.id ? null : node.id);
+              setForkNameDraft(`edition-${branches.length + 1}`);
+            }}
+            className={`p-0.5 rounded opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0 ${
+              isActive
+                ? "hover:bg-black/15"
+                : isLightEffective
+                  ? "hover:bg-slate-900/12"
+                  : "hover:bg-white/18"
+            }`}
+            title="Fork a new branch instance from this moment"
+          >
+            <GitBranchPlus className="w-2.5 h-2.5" />
+          </button>
+
           <span
             className={`text-[8px] font-bold tracking-[0.08em] uppercase shrink-0 ${
               isActive ? "opacity-75" : meta.color
@@ -436,6 +492,43 @@ export const ActionHistoryTreeHUD: React.FC = () => {
             {meta.tag}
           </span>
         </div>
+
+        {forkingNodeId === node.id && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              forkBranchFromNode(node.id, forkNameDraft);
+              setForkingNodeId(null);
+              setForkNameDraft("");
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="ml-4 mr-1 my-1 flex items-center gap-1"
+          >
+            <input
+              type="text"
+              autoFocus
+              value={forkNameDraft}
+              onChange={(e) => setForkNameDraft(e.target.value)}
+              placeholder="Branch name..."
+              className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-[9.5px] focus:outline-none ${
+                isLightEffective
+                  ? "bg-white border border-slate-900/18 text-slate-900"
+                  : "bg-white/10 border border-white/20 text-white"
+              }`}
+            />
+            <button
+              type="submit"
+              className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold shrink-0 ${
+                isLightEffective
+                  ? "bg-slate-900 text-white"
+                  : "bg-white text-slate-950"
+              }`}
+            >
+              Fork
+            </button>
+          </form>
+        )}
 
         {hasChildren && !isCollapsed && (
           <div
@@ -484,7 +577,14 @@ export const ActionHistoryTreeHUD: React.FC = () => {
     { id: "preset", label: "Base", icon: Layers, active: false, onClick: () => setPresetModalOpen(true) },
     { id: "vector", label: "2D", icon: PenTool, active: activeStep === "vector", onClick: () => setViewMode("top") },
     { id: "sculpt", label: "3D", icon: Box, active: activeStep === "sculpt", onClick: () => setViewMode("2.5d") },
-    { id: "tree", label: "Tree", icon: Sliders, active: false, onClick: () => setAssistantModalOpen(true) },
+    { id: "carve", label: "Carve", icon: Type, active: isEngravingHudOpen, onClick: () => setEngravingHudOpen(!isEngravingHudOpen) },
+    {
+      id: "batch",
+      label: batchQueue.length > 0 ? `Q:${batchQueue.length}` : "Batch",
+      icon: LayoutGrid,
+      active: false,
+      onClick: () => setBatchModalOpen(true),
+    },
     { id: "pdf", label: "PDF", icon: FileDown, active: false, onClick: () => setPdfModalOpen(true) },
   ];
 
@@ -692,6 +792,57 @@ export const ActionHistoryTreeHUD: React.FC = () => {
                 ))}
               </div>
             )}
+
+            {compareHistoryNodeId && (() => {
+              const cmpNode = historyEntries.find((e) => e.id === compareHistoryNodeId);
+              if (!cmpNode) return null;
+              return (
+                <div
+                  className={`mt-1.5 px-1.5 py-1 rounded-lg flex items-center justify-between gap-1 text-[8.5px] ${
+                    isLightEffective
+                      ? "bg-sky-700/10 text-sky-900"
+                      : "bg-sky-400/15 text-sky-100"
+                  }`}
+                >
+                  <span className="truncate font-semibold min-w-0">
+                    Cmp: {cmpNode.action}
+                  </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      onClick={() => setCompareMode("overlay")}
+                      className={`px-1 py-0.5 rounded text-[7.5px] font-bold uppercase ${
+                        compareMode === "overlay"
+                          ? isLightEffective
+                            ? "bg-sky-700 text-white"
+                            : "bg-sky-300 text-slate-950"
+                          : "opacity-70 hover:opacity-100"
+                      }`}
+                    >
+                      Ovl
+                    </button>
+                    <button
+                      onClick={() => setCompareMode("side_by_side")}
+                      className={`px-1 py-0.5 rounded text-[7.5px] font-bold uppercase ${
+                        compareMode === "side_by_side"
+                          ? isLightEffective
+                            ? "bg-sky-700 text-white"
+                            : "bg-sky-300 text-slate-950"
+                          : "opacity-70 hover:opacity-100"
+                      }`}
+                    >
+                      Side
+                    </button>
+                    <button
+                      onClick={() => setCompareHistoryNodeId(null)}
+                      className="p-0.5 rounded opacity-70 hover:opacity-100"
+                      title="Clear comparison"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="overflow-y-auto pr-0.5 py-1.5 space-y-0.5 max-h-[46vh]">
               <button

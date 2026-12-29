@@ -71,15 +71,9 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/95 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_12px_32px_rgba(59,49,45,0.14)]"
-      : "bg-white/95 border border-slate-900/14 text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.12)]"
-    : "bg-slate-950/92 border border-white/18 text-white shadow-[0_14px_38px_rgba(0,0,0,0.5)]";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-white/14";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_28px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_28px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const muted = isLightStage
     ? isWarmMineral
@@ -89,15 +83,15 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
 
   const axisBoxCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#ece3da]/80 border-[#3b312d]/12"
-      : "bg-slate-100/90 border-slate-900/10"
-    : "bg-black/45 border-white/12";
+      ? "bg-[#3b312d]/[0.045] border-transparent"
+      : "bg-slate-900/[0.035] border-transparent"
+    : "bg-white/[0.06] border-transparent";
 
   const chipOff = isLightStage
     ? isWarmMineral
-      ? "bg-white/75 border-[#3b312d]/14 text-[#5e514b] hover:text-[#2d2522]"
-      : "bg-white/80 border-slate-900/12 text-slate-600 hover:text-slate-950"
-    : "bg-white/[0.07] border-white/15 text-slate-200 hover:text-white";
+      ? "bg-[#3b312d]/[0.045] border-transparent text-[#5e514b] hover:text-[#2d2522] hover:bg-[#3b312d]/[0.09]"
+      : "bg-slate-900/[0.04] border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.08]"
+    : "bg-white/[0.06] border-transparent text-slate-200 hover:text-white hover:bg-white/[0.12]";
 
   const totalHits = collisionReport
     ? collisionReport.errorCount + collisionReport.warningCount
@@ -111,7 +105,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       className={`fixed left-3 ${bottomOffsetClass} z-20 w-[258px] max-w-[calc(100vw-1.5rem)] rounded-xl font-mono overflow-hidden transition-all ${panelCls}`}
     >
       {/* Header */}
-      <div className={`px-2.5 py-1.5 border-b flex items-center justify-between gap-2 ${hairline}`}>
+      <div className="px-3 pt-2.5 pb-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Gauge className="w-3.5 h-3.5 shrink-0 opacity-80" />
           <span className="text-[10px] font-bold uppercase tracking-[0.12em] whitespace-nowrap">
@@ -180,7 +174,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       </div>
 
       {/* Feed / Spindle / Block / Layer Telemetry */}
-      <div className={`px-2.5 py-1.5 border-t grid grid-cols-2 gap-x-2 gap-y-1 text-[8.5px] tabular-nums ${hairline}`}>
+      <div className="px-3 py-1.5 grid grid-cols-2 gap-x-2 gap-y-1 text-[8.5px] tabular-nums">
         <div className="flex justify-between">
           <span className={muted}>FEED</span>
           <span className="font-bold">
@@ -229,7 +223,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       </div>
 
       {/* Live Feed-Rate Override (FRO) */}
-      <div className={`px-2.5 py-1.5 border-t space-y-1 ${hairline}`}>
+      <div className="px-3 py-1.5 space-y-1">
         <div className="flex items-center justify-between text-[8.5px] tabular-nums">
           <span className={`font-bold uppercase ${muted}`}>Feed Override</span>
           <div className="flex items-center gap-1.5">
@@ -265,7 +259,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
 
       {/* Collision Verification Summary */}
       {collisionReport && (
-        <div className={`px-2.5 py-1.5 border-t space-y-1.5 ${hairline}`}>
+        <div className="px-3 py-1.5 space-y-1.5">
           <div className="flex items-center justify-between gap-1">
             <button
               onClick={() => totalHits > 0 && setShowHitsList((v) => !v)}
@@ -350,7 +344,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       )}
 
       {/* Keyboard Hint Footer */}
-      <div className={`px-2.5 py-1 border-t text-[7.5px] text-center ${hairline} ${muted}`}>
+      <div className={`px-3 pb-2.5 pt-1 text-[7.5px] text-center ${muted}`}>
         Space Run · ←/→ Move · [ / ] Layer · F Fit
       </div>
     </aside>

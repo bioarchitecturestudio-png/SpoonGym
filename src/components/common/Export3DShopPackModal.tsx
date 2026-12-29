@@ -52,33 +52,27 @@ export const Export3DShopPackModal: React.FC<Export3DShopPackModalProps> = ({
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/95 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_14px_40px_rgba(59,49,45,0.14)]"
-      : "bg-white/94 border border-slate-900/14 text-slate-900 shadow-[0_14px_40px_rgba(15,23,42,0.14)]"
-    : "bg-[#0d1524]/94 border border-white/20 text-white shadow-[0_16px_44px_rgba(0,0,0,0.52)]";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-white/15";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_32px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
       : "text-slate-500"
-    : "text-slate-300/80";
+    : "text-slate-300/75";
 
   const btnCls = isLightStage
     ? isWarmMineral
-      ? "bg-white/80 hover:bg-white border border-[#3b312d]/14 text-[#2d2522]"
-      : "bg-slate-50 hover:bg-white border border-slate-900/12 text-slate-900"
-    : "bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white";
+      ? "bg-[#3b312d]/[0.04] hover:bg-[#3b312d]/[0.08] border border-transparent text-[#2d2522]"
+      : "bg-slate-900/[0.035] hover:bg-slate-900/[0.07] border border-transparent text-slate-900"
+    : "bg-white/[0.06] hover:bg-white/[0.12] border border-transparent text-white";
 
   const primaryCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#3b312d] hover:bg-[#2a221f] text-[#faf7f4] border border-[#3b312d]"
-      : "bg-slate-900 hover:bg-slate-800 text-white border border-slate-900"
-    : "bg-white hover:bg-slate-100 text-slate-950 border border-white";
+      ? "bg-[#3b312d] hover:bg-[#2a221f] text-[#faf7f4] border border-transparent"
+      : "bg-slate-900 hover:bg-slate-800 text-white border border-transparent"
+    : "bg-white/94 hover:bg-white text-slate-950 border border-transparent";
 
   return (
     <aside
@@ -86,7 +80,7 @@ export const Export3DShopPackModal: React.FC<Export3DShopPackModalProps> = ({
       className={`fixed right-3 top-[56px] z-30 w-[332px] max-w-[calc(100vw-1.5rem)] rounded-xl p-3.5 font-mono text-[10px] space-y-3 select-none ${panelCls}`}
     >
       {/* Header */}
-      <div className={`flex items-start justify-between gap-2 pb-2 border-b ${hairline}`}>
+      <div className="flex items-start justify-between gap-2 pb-1">
         <div>
           <div className="text-[10.5px] font-bold uppercase tracking-[0.14em]">
             Export 3D &amp; Shop Pack
@@ -97,8 +91,8 @@ export const Export3DShopPackModal: React.FC<Export3DShopPackModalProps> = ({
         </div>
         <button
           onClick={onClose}
-          className={`p-1 rounded transition-colors ${
-            isLightStage ? "hover:bg-black/8" : "hover:bg-white/12"
+          className={`p-1 rounded-lg transition-colors ${
+            isLightStage ? "hover:bg-black/[0.06]" : "hover:bg-white/12"
           }`}
           title="Close export panel"
         >
@@ -107,7 +101,7 @@ export const Export3DShopPackModal: React.FC<Export3DShopPackModalProps> = ({
       </div>
 
       {/* Live Geometry & Fabrication Snapshot */}
-      <div className={`grid grid-cols-3 gap-x-2 gap-y-1.5 pb-2 border-b tabular-nums ${hairline}`}>
+      <div className="grid grid-cols-3 gap-x-2 gap-y-2 pb-1 tabular-nums">
         <div>
           <div className={`text-[8px] uppercase ${muted}`}>Triangles</div>
           <div className="text-[11px] font-bold">{meshStats.triangles.toLocaleString()}</div>

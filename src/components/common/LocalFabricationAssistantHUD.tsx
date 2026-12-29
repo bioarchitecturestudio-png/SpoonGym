@@ -40,33 +40,27 @@ export const LocalFabricationAssistantHUD: React.FC<
 
   const panelCls = isLightStage
     ? isWarmMineral
-      ? "bg-[#f8f5f2]/95 border border-[#3b312d]/16 text-[#2d2522] shadow-[0_14px_40px_rgba(59,49,45,0.14)]"
-      : "bg-white/95 border border-slate-900/14 text-slate-900 shadow-[0_14px_40px_rgba(15,23,42,0.14)]"
-    : "bg-[#0d1524]/95 border border-white/20 text-white shadow-[0_16px_44px_rgba(0,0,0,0.52)]";
-
-  const hairline = isLightStage
-    ? isWarmMineral
-      ? "border-[#3b312d]/12"
-      : "border-slate-900/10"
-    : "border-white/14";
+      ? "bg-[#f8f5f2]/94 border border-[#3b312d]/8 text-[#2d2522] shadow-[0_10px_32px_rgba(59,49,45,0.08)]"
+      : "bg-white/92 border border-slate-900/8 text-slate-900 shadow-[0_10px_32px_rgba(15,23,42,0.07)]"
+    : "bg-[#0d1524]/92 border border-white/12 text-white shadow-[0_14px_38px_rgba(0,0,0,0.44)]";
 
   const muted = isLightStage
     ? isWarmMineral
       ? "text-[#7a6b63]"
       : "text-slate-500"
-    : "text-slate-300/80";
+    : "text-slate-300/75";
 
   const chipOn = isLightStage
     ? isWarmMineral
-      ? "bg-[#3b312d] text-[#faf7f4] border-[#3b312d]"
-      : "bg-slate-900 text-white border-slate-900"
-    : "bg-white text-slate-950 border-white";
+      ? "bg-[#3b312d] text-[#faf7f4] border-transparent"
+      : "bg-slate-900 text-white border-transparent"
+    : "bg-white/92 text-slate-950 border-transparent";
 
   const chipOff = isLightStage
     ? isWarmMineral
-      ? "bg-white/75 border-[#3b312d]/14 text-[#4a3e38]"
-      : "bg-slate-50 border-slate-900/12 text-slate-700"
-    : "bg-white/[0.06] border-white/16 text-slate-200";
+      ? "bg-[#3b312d]/[0.05] hover:bg-[#3b312d]/[0.1] border-transparent text-[#4a3e38]"
+      : "bg-slate-900/[0.04] hover:bg-slate-900/[0.08] border-transparent text-slate-700"
+    : "bg-white/[0.07] hover:bg-white/[0.14] border-transparent text-slate-200";
 
   const copyBrief = async () => {
     const text = buildCompactRedactedAgentBrief(advisorInput);
@@ -84,9 +78,9 @@ export const LocalFabricationAssistantHUD: React.FC<
       aria-label="Local Zero-Token Woodcraft Fabrication Assistant"
       className={`fixed right-3 top-[56px] z-30 w-[348px] max-w-[calc(100vw-1.5rem)] max-h-[76vh] flex flex-col rounded-xl font-mono text-[10px] overflow-hidden ${panelCls}`}
     >
-      <div className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${hairline}`}>
+      <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <Cpu className="w-3.5 h-3.5 shrink-0 opacity-80" />
+          <Cpu className="w-3.5 h-3.5 shrink-0 opacity-75" />
           <div className="min-w-0">
             <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] truncate">
               Local Fab Advisor
@@ -99,8 +93,8 @@ export const LocalFabricationAssistantHUD: React.FC<
         </div>
         <button
           onClick={onClose}
-          className={`p-1 rounded transition-colors ${
-            isLightStage ? "hover:bg-black/8" : "hover:bg-white/12"
+          className={`p-1 rounded-lg transition-colors ${
+            isLightStage ? "hover:bg-black/[0.06]" : "hover:bg-white/12"
           }`}
           title="Close advisor"
         >
@@ -108,12 +102,12 @@ export const LocalFabricationAssistantHUD: React.FC<
         </button>
       </div>
 
-      <div className="p-3 space-y-2 overflow-y-auto">
+      <div className="px-3.5 pb-2 pt-1 space-y-2 overflow-y-auto">
         {recommendations.map((rec) => (
           <div
             key={rec.id}
-            className={`rounded-lg border p-2.5 space-y-1 ${hairline} ${
-              isLightStage ? "bg-white/55" : "bg-white/[0.04]"
+            className={`rounded-xl p-2.5 space-y-1 ${
+              isLightStage ? "bg-slate-900/[0.03]" : "bg-white/[0.05]"
             }`}
           >
             <div className="flex items-start justify-between gap-2">
@@ -139,7 +133,7 @@ export const LocalFabricationAssistantHUD: React.FC<
               <div className="pt-1 flex justify-end">
                 <button
                   onClick={() => onApplyQuickFix(rec.actionKey!)}
-                  className={`px-2 py-0.5 rounded border text-[8.5px] font-bold uppercase transition-colors ${chipOff} hover:opacity-100`}
+                  className={`px-2 py-0.5 rounded-lg text-[8.5px] font-bold uppercase transition-colors ${chipOff}`}
                 >
                   {rec.actionLabel}
                 </button>
@@ -149,10 +143,10 @@ export const LocalFabricationAssistantHUD: React.FC<
         ))}
       </div>
 
-      <div className={`px-3 py-2 border-t space-y-1.5 shrink-0 ${hairline}`}>
+      <div className="px-3.5 pb-3.5 pt-1.5 space-y-1.5 shrink-0">
         <button
           onClick={copyBrief}
-          className={`w-full rounded-lg border px-2.5 py-1.5 text-[9.5px] font-bold uppercase flex items-center justify-center gap-1.5 transition-colors ${chipOn}`}
+          className={`w-full rounded-lg px-2.5 py-1.5 text-[9.5px] font-bold uppercase flex items-center justify-center gap-1.5 transition-colors ${chipOn}`}
           title="Copies a privacy-redacted ~180-token JSON brief for local AI agents (Ollama, LM Studio, CLI)"
         >
           {copied ? (
