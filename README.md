@@ -1,88 +1,93 @@
-# SpoonGym — Generative spoon generator
+# SpoonGym — Generative Spoon Generator & Mach3 CNC Studio
 
-**Local-first, open-source generative spoon generator for woodcraft, TopoMesh refinement, structural bending analysis, and double-sequence 3-axis CNC fabrication.**
+**Local-first, open-source parametric woodcraft CAD/CAM studio for natural branch or regular billet stock, pole-free Catmull-Clark quad sculpting, lines-only surface textures, structural simulation, and double-sequence 3-axis Mach3 CNC machining.**
 
-Built for woodworkers, product designers, makerspaces, luthiers, and CNC fabrication labs who want to move from an organic idea to **precision-registered 3-axis spoon machining** directly in the browser — with zero required API keys, zero token burn, and full local privacy, whether running a desktop `3018` garage router or an industrial VFD gantry.
+Built for woodworkers, product designers, makerspaces, luthiers, and CNC fabrication labs who want to move cleanly from **clamping a piece of wood on the table** to **precision-registered 3-axis spoon machining** directly in the browser — with zero required API keys, zero token burn, and full local privacy, whether running a desktop `3018` router or an industrial VFD gantry.
 
-> **License & Ecosystem:** **MIT Open Source** — free forever, with no paywalls, subscriptions, or cloud lock-in. Part of the open woodcraft and digital fabrication ecosystem. Organizations needing custom post-processors, bespoke CAD/CAM integrations, or engineering consulting can reach out via the in-app **Request Premium Service** form.
+> **License & Language Convention:** **MIT Open Source** — free forever, with no paywalls, subscriptions, or cloud lock-in. Technical G-code labels and CAD controls use **English**; workshop setup sheets and operator safety guides include **Español de México**.
 
 ---
 
 ## Table of Contents
-1. [Complete Feature Overview](#complete-feature-overview)
-2. [Wood Structural Engineering Dataset](#wood-structural-engineering-dataset)
-3. [Status of Development](#status-of-development)
-4. [What It Gives to CNC Advanced Manufacturing](#what-it-gives-to-cnc-advanced-manufacturing)
-5. [Double-Sequence 3-Axis Fabrication Workflow](#double-sequence-3-axis-fabrication-workflow)
-6. [Export Formats](#export-formats)
+1. [Unified 01–06 Manufacturing Pipeline](#unified-0106-manufacturing-pipeline)
+2. [Key Engineering Upgrades](#key-engineering-upgrades)
+3. [Complete Feature Overview](#complete-feature-overview)
+4. [Wood Structural Engineering Dataset](#wood-structural-engineering-dataset)
+5. [Double-Sequence 3-Axis Mach3 Workflow](#double-sequence-3-axis-mach3-workflow)
+6. [Complete Export Process Pack (06 Export)](#complete-export-process-pack-06-export)
 7. [Tech Stack & Architecture](#tech-stack--architecture)
-8. [Local Development](#local-development)
-9. [Contributing](#contributing)
+8. [Keyboard Shortcuts](#keyboard-shortcuts)
+9. [Local Development](#local-development)
+10. [Contributing](#contributing)
+
+---
+
+## Unified 01–06 Manufacturing Pipeline
+
+Every entry point in the app — the top navigation bar, the floating **Workflow Pipeline** helper, the **System Pipeline** window, and the **Quick Guide** — follows the same six-stage order:
+
+| Stage | Module | What You Control |
+| :---: | :--- | :--- |
+| **`01`** | **Stock & L-Clamps** | Choose rectangular hardwood blanks **or** cylindrical bark-branch sections (root, mid, and tip diameters + auto-skim pass). Configure **12 mm** or **18 mm** plywood 4-point corner L-clamps with exact screw hole coordinates on the Mach3 table. |
+| **`02`** | **Vector 2D (1:1)** | Edit **Top** outline and **Front** elevation Bézier curves, dimensions, hanging holes, perforations, and engraving. Both views are sampled at `32 pts/segment` and synchronized directly to `03 3D Sculpt`. |
+| **`03`** | **3D Quad Sculpt** | Refine a watertight, pole-free **Catmull-Clark subdivided quad mesh** using subdividing planes, 3D pull/push/pinch handles, remesh density, fillet/chamfer edges, and deterministic **lines-only texture patterning** (`Parallel Lines`, `Contour Iso`, `Hybrid Lines`, or `Off`). |
+| **`04`** | **Simulate & Optimize** | Run Euler-Bernoulli cantilever bending stress, Hankinson anisotropic wood grain angle (`-45°..+45°`), deflection exaggeration, and material/mass optimization directly on hardwood PBR finishes. |
+| **`05`** | **Mach3 CAM & Screw Checks** | Configure feeds/speeds, chipload, stepover, and multi-origin `G54–G59` setups. Inspect bright-red **corner L-clamp screw collision zones** in 3D and verify clearance warning comments inside `.tap` G-code. |
+| **`06`** | **Export Process Pack** | Download individual formats or the complete pipeline-organized **`.zip`**: binary `.stl`, `.obj`, `.3mf`, **both fabrication diagrams** (Dimensioned Drawing SVG + Double-Sequence CNC Flip SVG & layered R12 DXF), Mach3 Seq A & B `.tap` G-code, printable Letter PDF shop sheet, JSON state, and manufacturing README. |
+
+---
+
+## Key Engineering Upgrades
+
+- **Pole-Free Catmull-Clark Quad Subdivision (`src/geometry/quadSubdivEngine.ts`):** Every 3D spoon mesh is built from a closed, all-quad control cage with rounded quad end-caps and refined via Catmull-Clark subdivision (`maxValence: 4`, `minValence: 3`, zero polar pinch singularities at the tip, butt, or lateral rims, `openEdges: 0`, `nonManifoldEdges: 0`, Euler `V - E + F = 2`).
+- **Exact 02 Vector 2D ↔ 03 3D Sculpt Sync:** `sculptMeshEngine.ts`, `spoon3DGenerator.ts`, and `surfacePatternEngine.ts` share unified `32`-sample Bézier curve evaluation, smooth endpoint interpolation (no hard tip/butt width jump), live `frontGeometry` elevation envelope blending (dragging Front view handles updates the 3D bowl depth, neck rise, and handle arch immediately), and exact radial chord-sag circumradius compensation (`1 / cos(π / baseR)`).
+- **Lines-Only Texture Patterning (Differential Growth Removed):** Replaced differential growth with crisp, CNC-friendly deterministic line textures only — **Parallel Lines**, **Contour Iso**, and **Hybrid Lines** (parallel ribs paired with clean outer/mid iso-contour rings) — keeping SVG, DXF, 3D previews, and PDF spec sheets unified and lightweight.
+- **Natural Bark Branches & 12/18 mm Plywood Corner L-Clamps:** Supports irregular cylindrical branch sections with root/mid/tip diameters and an auto-skim pass, plus visual 3D rendering of 12 mm and 18 mm plywood L-clamps with precise screw coordinates, bounding-box collision checks against bowl/toolpath geometry, bright-red 3D collision highlights, and `.tap` clearance warning comments.
 
 ---
 
 ## Complete Feature Overview
 
-### 1. Parametric 3D Sculpting & Fast Loft Engine
-- **Continuous $C^1$ Cross-Section Loft:** Unified manifold mesh transition from the concave bowl through the ergonomic neck throat into the handle, with outward-facing CCW triangle winding and welded seam normals.
-- **Direct 3D Control Handles:** Switch between `Orbit`, `Pull/Push` (elevation sculpting), and `Pinch` (width flare/taper) directly on the 3D model using pointer raycasting.
+### 1. Parametric 3D Sculpting & Pole-Free Quad Mesh Engine
+- **Pure-Quad Catmull-Clark Loft:** Smooth manifold transition from the concave bowl through the neck throat into the handle, with outward-facing CCW winding, welded seam normals, and zero extreme-side pole pinching.
+- **Direct 3D Control Handles:** Switch between `Orbit`, `Pull/Push` (elevation sculpting), and `Pinch` (width flare/taper) directly on the 3D model.
 - **Subdividing Planes & Trimming:** Add, reposition, delete, pinch, flare, thicken, or trim (`Trim L` / `Trim R`) cross-sectional planes along the spoon spine.
-- **Ghosted Bowl Concavity Cutter:** Toggleable ovoid cutter preview (`Cutter`) to inspect lip clearance and internal hollow depth.
-- **Decision-Tree Parametric Assistant:** Guided generator modal to configure utensil ergonomics, proportions, handle profiles, and structural perforations (`Handle Customization` & `Holes Generator`).
-- **Branching Action History Tree:** Transparent floating tree anchored over the viewport (`ROOT / BASE SPOON`) supporting non-destructive branches and instant rollback across sculpting, finish, and pattern states.
-- **Guided Pipeline Hint Helper:** Step-by-step workflow hints moving users cleanly from base project generation through sculpting, patterning, stress validation, and CNC export.
+- **Ghosted Bowl Concavity Cutter:** Toggleable ovoid cutter preview to inspect lip clearance and internal hollow depth.
+- **Branching Action History Tree:** Transparent floating history tree supporting non-destructive branches, ghost comparison, and instant rollback.
 
-### 2. Minimalist Ethereal Rendering & Live Acrylic Opacity Control
-Single-pass analytical GLSL optical shaders paired with cached procedural PBR textures — engineered to run smoothly on both dedicated GPUs and software WebGL without multi-pass transmission stalls:
-- **Crystal Frosted *(Default)*:** Ultra-minimalist warm stone-gray and muted terracotta mineral crystal shader with soft subsurface scattering, satin dual-lobe softbox specular highlights, micro-frosted grain, and dual-pass interior depth.
-- **Terracotta Ghost:** Deeper smoky clay & gray-terracotta translucent phantom revealing internal bowl concavity and underside curves as overlapping ethereal volumes.
-- **Hyper White:** Museum-glass alabaster optical shell with crisp silver-slate Fresnel rims and subtle elevation contour lines.
-- **Acrylic Wood (`Wood PBR`):** Procedural `512×256` hardwood grain albedo, bump, and roughness maps (`Walnut`, `Cherry`, `Olivewood`, `Maple`, `Ash`, `Ebony`, `Beech`). At any opacity below `100%`, the spoon switches automatically into a **dual-pass clear-acrylic encased wood preview**, wrapping translucent wood grain inside a Fresnel glass ghost shell so interior thickness remains readable.
-- **X-Ray Scan:** High-contrast radiograph exposing internal concavity, subdividing planes, and underside **Sequence B** CNC relief vectors simultaneously.
-- **Additional Studio Finishes:** `Titanium`, `Clay`, `Strain Field` (live FEA heatmap), and `Wireframe`, paired with `Auto` / `Light` / `Dark` stage backdrop overrides and warm-cool harmonized gallery lighting.
-- **Real-Time 60fps Opacity & Ghost Depth Controls:**
-  - Always-accessible **Opacity** slider (`8%–100%`) directly inside the bottom dock header strip.
-  - **Acrylic Opacity** and **Ghost Depth** sliders inside **Transparent Views** with live uniform updates (zero geometry rebuilds while dragging).
-  - One-click presets: **Ghost** (`24%`), **Ethereal** (`46%`), **Frosted** (`62%`), **Acrylic** (`80%`), and **Solid** (`100%`).
+### 2. Minimalist Optical Rendering & Live Acrylic Opacity
+Single-pass analytical GLSL shaders paired with cached procedural PBR hardwood maps:
+- **Hardwood PBR & Acrylic Wood:** `Walnut`, `Cherry`, `Olivewood`, `Maple`, `Ash`, `Ebony`, and `Beech`. Lowering opacity below `100%` automatically switches to dual-pass clear-acrylic encased wood preview.
+- **Studio Inspection Modes:** `Crystal Frosted`, `Terracotta Ghost`, `Hyper White`, `X-Ray Scan`, `Titanium`, `Clay`, `Strain Field` (FEA heatmap), and `Wireframe`.
 
-### 3. Parametric Surface Patterning & 3D Vector Relief
-Deterministic Mulberry32 PRNG (`seed`-driven) projects 2D carving paths onto curved 3D spoon surfaces using finite-difference normals:
-- **Algorithms:** `Parallel` wave lines, `Diff Growth` organic coral meandering, `Topo Iso` nested silhouette contours, and `Hybrid`.
-- **Zone Clipping & Rim Safety:** Target `Bowl`, `Handle`, or `Full` with configurable `Rim Inset`, `Spacing`, `Angle`, `Wave`, `Iso / Grow`, and `Width` sliders.
+### 3. Deterministic Lines-Only Surface Patterning
+Mulberry32 PRNG (`seed`-driven) projects 2D carving vectors onto curved 3D spoon surfaces using finite-difference normals:
+- **Modes:** `Parallel Lines` (angled harmonic waves), `Contour Iso` (nested silhouette contours), `Hybrid Lines` (parallel + outer/mid contour rings), and `Off`.
+- **Zone Clipping & Rim Safety:** Target `Bowl`, `Handle`, or `Full` with `Space`, `Angle`, `Wave`, `Iso Rings`, `Rim Inset`, and `Width` controls.
 - **4 Single-Draw-Call 3D Styles:** `Ridges` (raised bevel ribbons), `Groove` (flush V-bit engraving), `Laser` (hairline wireframe), and `Nodes` (plunge cadence markers).
 - **Double-Sequence Visualizers:** Toggle `Back` (mirrored Sequence B underside relief) and `Stock` (CNC billet wireframe with 4 asymmetric registration dowel pins).
 
 ### 4. Structural Stress Simulation & Section Bending Analytics
-Euler-Bernoulli cantilever beam mechanics ($M(x)$, $I_{xx} = \frac{b \cdot t^3}{12}$, $Z = \frac{b \cdot t^2}{6}$) dynamically coupled to the selected hardwood species' elastic modulus ($E_L$) and modulus of rupture (MOR):
-- **3D Heatmaps:** Switch between **Von Mises Stress**, **Signed Tension / Compression**, and **Safety Factor** across **Turbo**, **Thermal**, and **Signed** color ramps with 10 iso-stress contour bands and optional `Glass FEA` translucency.
-- **Elastic Flex Preview:** Double-integrated curvature deflection $\delta(x) = \iint \frac{M}{E \cdot I}\,dx^2$ with visual exaggeration (`0×–25×`).
-- **Floating Section Bending HUD:** Scrubbable longitudinal `σ(x)` & `M(x)` chart synced to a live 3D slicing ring, cross-section stress bowtie (`+σ_t` / `-σ_c`), neutral axis (`NA`), load vector arrow, and fulcrum/palm support markers.
+Euler-Bernoulli cantilever beam mechanics ($M(x)$, $I_{xx} = \frac{b \cdot t^3}{12}$, $Z = \frac{b \cdot t^2}{6}$) coupled with Hankinson anisotropic grain strength ($E(\theta)$, $\text{MOR}(\theta)$) across 8 kiln-dried USDA *Wood Handbook* species:
+- **3D Heatmaps:** Von Mises Stress, Signed Tension/Compression, and Safety Factor with iso-stress contour bands and elastic flex preview.
+- **Floating Section Bending HUD:** Scrubbable longitudinal `σ(x)` & `M(x)` chart synced to a live 3D slicing ring, cross-section bowtie, neutral axis, and load arrow.
 
-### 5. Garage-to-Industry 3-Axis CNC Chipload Calculator
-Accessible via the top-right **CNC** toggle chip:
+### 5. Garage-to-Industry 3-Axis CNC Chipload, Simulation & Mach3 Safety
 - **Machine Presets:** `Desktop 3018 (0.3 kW)`, `Hobby Belt / Shapeoko (1.0 kW)`, `Prosumer Leadscrew / PrintNC (1.5 kW)`, and `Industrial 3-Axis VFD (3.0 kW)`.
-- **Cutter Profiles:** `Ball Nose`, `Tapered Ball Nose`, `Upcut Spiral`, `Downcut Spiral`, `Compression`, and `60° V-Bit` with configurable diameter and flute count.
-- **Live Machining Physics:**
-  - **Nominal Chipload:** $f_z = \frac{F}{\text{RPM} \times z}$
-  - **Radial & Axial Chip-Thinning Compensation:** $k_{ct}$ and effective chipsize $f_{z,\text{eff}} = f_z / k_{ct}$
-  - **Ball-Nose Scallop Finish Height:** $h = R - \sqrt{R^2 - (a_e / 2)^2}$ (µm) with live grade (`Mirror`, `Fine Satin`, `Light Sanding`, `Coarse`)
-  - **Material Removal Rate & Spindle Power Load:** $\text{MRR} = \frac{F \cdot a_e \cdot a_p}{1000}\text{ (cm}^3\text{/min)}$ and load % against species specific cutting energy
-  - **Cycle Time Estimate:** Rough, semi-finish, and finish pass breakdown for both **Sequence A** and **Sequence B** (including flip/pin downtime)
-- **Quality Status Gauge & Auto-Tune:** Instant feedback for `Rubbing / Burn Risk`, `Optimal Mirror Chip`, `Aggressive / Tear-Out`, and `Overload / Chatter Risk`, plus one-click **Auto** feed/RPM optimization.
-- **3-Axis Progressive Toolpath Preview:** Toggleable 3D line-segment overlay displaying Stage 1 **Rough** Z-levels (amber), Stage 2 **Semi-Finish** waterlines (sky), and Stage 3 **Finish** scalloped raster paths (graphite/white) draped directly across the spoon.
+- **Cutter Profiles:** `Ball Nose`, `Tapered Ball Nose`, `Upcut Spiral`, `Downcut Spiral`, `Compression`, and `60° V-Bit` with configurable stickout, diameter, and flute count.
+- **Corner L-Clamp Screw Collision Safety:** Computes bounding boxes for 12 mm and 18 mm plywood L-clamps and screw zones, highlights intersections in **bright red** in 3D, and embeds clearance warning comments directly into Mach3 `.tap` files.
+- **Animated Cutting Simulation & Multi-Origin Bay:** Heightfield wood removal (`Solid` / `X-Ray` / `Ghost`) with chip particles, removed cm³ telemetry, and clickable `G54–G59` blanks.
+- **Post-Processors:** Mach3 (`.tap`), GRBL, MASSO, LinuxCNC (`.ngc`), and Marlin (`.gcode`) with layer-by-layer trace, floating Mach3 DRO, and external G-code import.
 
-### 6. Project Workspace, Library & Fabrication Aids
-- **Starter Utensil Presets & Design Library:** Load, customize, duplicate, and save spoon variants locally with a structured **Design Log** and **Design History**.
-- **QR Fabrication Card:** Generate scannable fabrication QR cards linking project specs to the physical shop floor.
-- **Procedural PDF Plate Packs:** Seed-based multi-page A4 landscape PDF generator letting designers compare procedurally generated variants and print shop cards.
-- **Multi-Language Ready (`i18n`):** Structured localization modules for interface extensibility.
-- **Opening Studio Presentation:** Smooth hero framing and replayable camera intro animation (`Focus` button).
+### 6. Project Workspace, Library & Documentation Aids
+- **Starter Presets, Local Library & Design Log:** Save, duplicate, and inspect designs locally with safe prototype-stripped JSON import/export.
+- **QR Fabrication Cards & Procedural PDF Plates:** Seed-based multi-page A4 comparison plates and printable 1-page Letter Mach3 shop travelers (English labels + Español de México operator checklists).
 
 ---
 
 ## Wood Structural Engineering Dataset
 
-Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from USDA *Wood Handbook* data, live-linked to both the bending stress solver and the chipload calculator:
+Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from USDA *Wood Handbook* data:
 
 | Species | Botanical | Density (kg/m³) | Janka (lbf / N) | $E_L$ (GPa) | $G_{LR}$ (GPa) | MOR (MPa) | Comp $\parallel$ (MPa) | Shear $\parallel$ (MPa) | Target Chip (mm)* | Burn Risk | Tear-Out |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -99,106 +104,70 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 
 ---
 
-## Status of Development
+## Double-Sequence 3-Axis Mach3 Workflow
 
-> **Current Stage:** **Active Beta (`v0.x` Open Source Release)** — Core parametric modeling, ethereal optical rendering, surface patterning, structural FEA simulation, CNC chipload calculations, and 2-sequence vector exports are implemented, type-checked (`tsc --noEmit`), and compiling cleanly.
-
-| Module | Status | Notes |
-| :--- | :---: | :--- |
-| **Parametric 3D Loft, Pull/Push & Pinch Sculpting** | Stable | Fast $C^1$ manifold engine with welded seam normals and live control nodes |
-| **TopoMesh Density & Topology Refinement** | Stable | `− Density` / `+ Density` step controls (`24×12`–`240×96`), one-click `Refine Topology`, curvature-adaptive CDF ring packing, rim-locking Taubin fairing (`0×–6×`), pure quad-flow wireframe, iso-elevation contours, `Draft`/`Std`/`CNC High`/`Ultra` presets & live quad quality readout |
-| **Edge Fillet / Chamfer & CNC Profiling Tabs** | Stable | Live rim roundover fillet & 45° chamfer shaping (`0–4 mm`), edge crease highlight, configurable `rectangular` / `ramped_3d` holding tabs (`2–8` tabs, width, height, shift) with 3D bridge markers |
-| **Subdividing Planes & Concavity Cutter** | Stable | Cut, trim, pinch, flare, and cavity visualization |
-| **Crystal Frosted, Terracotta Ghost, Hyper White & X-Ray Shaders** | Stable | Gray-terracotta mineral shading, subsurface scatter, dual-pass depth |
-| **Live Opacity, Ghost Depth & Acrylic Wood Preview** | Stable | Zero-rebuild 60fps shader uniforms + acrylic ghost shell overlay |
-| **Surface Patterning & Animated Diff Growth** | Stable | Seeded PRNG, step playback, density/rate/expansion zones, 4 single-draw-call styles |
-| **Transparent Movable Action History Tree** | Stable | Floating customizable window (tint, opacity, frame toggle, collapse, saved position) |
-| **3D Leader Annotations & Volume Metrics** | Stable | Live SVG callouts for volume, mass, area, stock waste, bowl mL & sanitized custom pins |
-| **Stress Simulation Heatmap & Section Bending HUD** | Stable | Euler-Bernoulli solver with live cross-section bowtie & iso-stress bands |
-| **Unified Matte Minimal UI & Quick Guide** | Stable | Consistent cotton-paper borderless drawers/modals, consolidated **Stress & Grain** hub (with live **Grain Stress** toggle kept directly on the default wood view), simplified `Tools` menu & 4-step **Quick Guide** (`?`) |
-| **Grain-Angle Strength Optimizer (Hankinson)** | Stable | Live `-45°..+45°` 3D wood fiber overlay and direct wood-render bending stress heatmap synced to anisotropic $E(\theta)$ and $\text{MOR}(\theta)$ |
-| **8-Species Wood Structural Dataset** | Stable | USDA *Wood Handbook* kiln-dried values synced to FEA & CNC calculator |
-| **3-Axis CNC Chipload Calculator & G-Code Preview Overlay** | Stable | GRBL, Mach3 (`.tap`), MASSO, LinuxCNC (`.ngc`), and Marlin (`.gcode`) output; `G54`–`G59` active & batch multi-origin export with `M0` pauses, per-origin dwell & simulated spindle ramps; `Raster`/`Cross`/`Contour`; `M8` dust collector & stock-matched fixture clamps |
-| **Mach3 Layer-by-Layer Trace, Collision Checker & External Import** | Stable | Translucent Z-slice plane, isolated/stacked layer stepper, external `.tap`/`.nc`/`.ngc`/`.gcode` parser (`G20`/`G91`/`G2`/`G3`), stickout-aware clamp-style collision checks, real-time 3D keep-out warning banner, one-click **Auto-Avoid Clamps**, floating Mach3 DRO with live feed override (`50%–150%`) & `npm run test:gcode` |
-| **Cockpit Multi-Origin Bay, Custom Bits & Safety Gate** | Stable | `Design`/`Inspect`/`Sim` focus presets, clickable & draggable `G54`–`G59` stock array with T-slot grid snapping (`5/10 mm`; `Shift` free), Custom CNC Bits library with stickout & JSON import/export, clickable virtual table tools, floating Telemetry (with live tool deflection & thin-wall alerts), permanent Section View, live Safety interlocks & pre-flight export gate with override |
-| **Smart Virtual Woodcraft Studio Context** | Stable | Procedural atelier workbench stage, USDA Hailwood-Horrobin EMC climate model, radial/tangential wood movement, and archetype craft alerts |
-| **Animated Subtractive Cutting Simulation** | Stable | Heightfield wood removal (`Solid`/`X-Ray`/`Ghost`) with cavity AO, chip spray & live removed cm³ |
-| **Local Zero-Token Fabrication Advisor** | Stable | 100% offline deterministic woodcraft/CNC checks, one-click fixes & PII-redacted compact agent brief |
-| **Security & Privacy Hardening** | Stable | Size-capped safe JSON import with prototype-key stripping, plain-text annotation sanitization & zero hardcoded personal contact records |
-| **Watertight STL / OBJ / 3MF & CNC Shop Pack Export** | Stable | Binary STL, OBJ (welded normals + relief), 3MF w/ wood color & bundled `.zip` shop pack |
-| **Double-Sequence SVG, R12 DXF & Procedural PDF Export** | Stable | Ready for Easel, Carbide Create, LightBurn, VCarve, and Fusion 360 |
-| **JSON Project Save / Local Library / QR Fabrication Cards** | Stable | Browser-local persistence; no cloud lock-in |
-| **Community Wood Library JSON Import** | Planned | Crowdsourced species libraries via GitHub PRs |
-
-*Note: Some auxiliary studio modules (e.g., workspace/admin templates and request inquiry flows) are present as optional UI scaffolds and do not impose licensing fees or lock any core local modeling/CAM features.*
+1. **Stage 01 — Hold Stock & Mount Clamps:** Secure a kiln-dried rectangular blank or cylindrical bark-branch section using **12 mm or 18 mm plywood 4-point corner L-clamps**. For bark branches, record root/mid/tip diameters and enable the **auto-skim pass**.
+2. **Stage 02 — Verify 2D Silhouette & Elevation:** Confirm Top and Front Bézier vectors fit cleanly inside the safe zone between the 4 clamp screw coordinates.
+3. **Stage 03 — Sculpt & Texture:** Shape the pole-free quad mesh and apply `Parallel Lines`, `Contour Iso`, or `Hybrid Lines` relief textures.
+4. **Stage 04 — Validate Stress & Grain:** Check Euler-Bernoulli safety factors and Hankinson grain alignment.
+5. **Stage 05 — Run Mach3 Collision Check & Seq A (Top Face):** Review bright-red screw clearance alerts, inspect `.tap` header comments, drill 4 asymmetric dowel pin holes (`REG_PINS`), rough/finish the concave bowl, engrave line reliefs (`SEQ_A_PARALLEL`, `SEQ_A_CONTOUR_ISO`), and score the perimeter (`SEQ_A_CUT`).
+6. **Flip Around Y-Axis & Run Seq B (Back Face):** Re-seat the blank on the registration pins, carve the ergonomic underside spine relief, and cut the final perimeter (`SEQ_B_CUT`) leaving holding tabs.
+7. **Post-Process:** Release tabs, sand following the species grit guide, and cure with food-safe tung oil or beeswax/mineral oil.
 
 ---
 
-## What It Gives to CNC Advanced Manufacturing
+## Complete Export Process Pack (`06 Export`)
 
-1. **Unlocks Double-Sequence 3-Axis Organic Machining:** Most entry-level and mid-range CNC shops struggle to flip-mill doubly curved organic objects without expensive 4th/5th-axis hardware. Every export embeds asymmetric registration pin holes (`PIN-1` to `PIN-4`) and mirrored **Sequence A / Sequence B** geometry so any standard 3-axis router can carve refined spoons from solid hardwood billets with sub-0.1 mm alignment.
-2. **Closes the Gap Between Design, Mechanics, and Tooling:** Traditional workflows scatter spoon creation across a NURBS modeler, a separate FEA solver, a spreadsheet for speeds-and-feeds, and a CAM package. Here, changing neck thickness instantly updates **3D surface geometry**, **Euler-Bernoulli bending stress & deflection**, **carved vector patterns**, **cycle time**, and **safe cutting feed rates** in one unified browser environment.
-3. **Makes Chipsize Science Accessible to Every Garage Machine:** Woodworkers frequently ruin blanks or snap micro-bits through tool rubbing (burning high-sensitivity Maple/Cherry/Ebony) or excessive bite (tear-out in interlocking Olivewood). Translating **machine rigidity + bit geometry + RPM + feed + species energy** into an intuitive live chipsize gauge, scallop µm finish grade, and **Auto-Tune** button brings industrial CAM discipline to `3018` hobbyists and small artisan studios alike.
-4. **Zero-Install Parametric Mass Customization:** Seed-driven vector patterning and procedural PDF variant packs let small-batch manufacturers, culinary studios, and hospitality brands generate families of structurally verified, one-of-a-kind carved utensils rapidly — without rebuilding CAD files by hand.
-5. **Open-Source Foundation for Education & R&D:** Released under MIT with clean TypeScript modules (`geometry/`, `analysis/`, `materials/`, `shaders/`, `export/`), the codebase serves as a transparent reference for universities, FabLabs, vocational carpentry programs, and CAM researchers building specialized subtractive design tools.
-6. **Lightweight Optical Pre-Visualization:** Ethereal frosted acrylic, gray-terracotta ghost, and dual-pass **Acrylic Wood** views let engineers inspect internal wall thickness, concavity symmetry, back-face relief alignment, and toolpath clearance before committing a single minute of spindle time or wasting prized hardwood stock.
+The **Complete Manufacturing ZIP** organizes every artifact by process stage:
 
----
+```text
+<design_id>_manufacturing_package.zip
+├── 01_Stock_And_Fixtures/
+│   └── fixture_metadata.json          # Stock bounds, 12/18 mm corner L-clamp spec & quad mesh stats
+├── 02_Vector_Diagrams/
+│   ├── 01_design_drawings.svg         # Diagram 1: Dimensioned technical engineering drawing (mm)
+│   ├── 02_double_sequence_cnc.svg     # Diagram 2: Double-sequence CNC flip (Seq A/B + pins + lines)
+│   ├── design_vector.svg              # Clean 1:1 Bézier silhouette for laser/CAM
+│   ├── design.dxf                     # Single-layer AutoCAD R12 DXF outline
+│   └── design_cnc_double_sequence.dxf # Layered R12 DXF (STOCK_BLOCK, REG_PINS, SEQ_A_CUT, SEQ_A_PARALLEL, SEQ_A_CONTOUR_ISO, SEQ_B_CUT)
+├── 03_3D_Mesh_STL/
+│   ├── spoon_quad_subdiv_zup.stl      # Binary IEEE-754 STL (mm, Z-up, pole-free Catmull-Clark quads)
+│   ├── spoon_quad_subdiv.obj          # Wavefront OBJ (mm, Z-up)
+│   └── spoon_quad_subdiv.3mf          # 3MF archive (mm, Z-up)
+├── 04_GCode/
+│   ├── seqA_mach3.tap                 # Mach3 Sequence A G-code with L-clamp screw clearance warnings
+│   └── seqB_mach3.tap                 # Mach3 Sequence B G-code with L-clamp screw clearance warnings
+└── 05_Documentation/
+    ├── design_state.json              # Canonical DesignState for deterministic reload
+    ├── mach3_shop_sheet.pdf           # Printable Letter Mach3 shop traveler (ENG / ESP-MX)
+    ├── metadata.json                  # Physical params, bounding box, mesh & tooling metadata
+    └── README_MANUFACTURING.txt       # Complete workshop process & safety summary
+```
 
-## Double-Sequence 3-Axis Fabrication Workflow
-
-1. **Prepare Stock:** Mount a kiln-dried rectangular hardwood blank matching the displayed `Stock` billet dimensions.
-2. **Sequence A (Top Face):** Drill 4 asymmetric dowel pin holes (`REG_PINS`), rough and finish the concave bowl cavity (Stages 1–3 from the CNC calculator), engrave surface reliefs (`SEQ_A_PARALLEL`, `SEQ_A_CONTOUR_ISO`, `SEQ_A_DIFF_GROWTH`), and score the perimeter (`SEQ_A_CUT`).
-3. **Flip Around Y-Axis:** Re-seat the stock onto the spoilboard registration pins for repeatable flip alignment.
-4. **Sequence B (Back Face):** Carve the ergonomic underside spine relief and execute the final cutout pass (`SEQ_B_CUT`) leaving light holding tabs.
-5. **Post-Process:** Release tabs, refine lightly starting at the species-recommended grit shown in the **Wood Data Sets** tab, and finish with food-safe oil/wax.
-
----
-
-## Export Formats
-- **Binary STL (`.stl`):** IEEE-754 little-endian watertight mesh in millimeter Z-Up CAD coordinates ready for Fusion 360, VCarve, and 3D printers.
-- **Wavefront OBJ (`.obj`):** Smooth welded normals, UVs, and optional separate `pattern_relief` object layer for Blender, Rhino, and CAM software.
-- **3MF Archive (`.3mf`):** OPC-compliant millimeter container with embedded hardwood color metadata for PrusaSlicer, Bambu Studio, and Cura.
-- **CNC Shop Pack (`.zip`):** Single-click bundle containing STL + OBJ + 3MF + Seq A/B metric `.nc` G-code + double-sequence SVG/DXF sheets + complete `SETUP_SHEET.txt` (material, grain-angle Hankinson strength, chipload, feeds, RPM, stock dimensions, and waste metrics).
-- **Metric 3-Axis G-Code (`.nc`):** Direct GRBL / LinuxCNC Sequence A (top bowl) and Sequence B (flipped underside relief) programs with holding tabs and safe retracts.
-- **SVG (Double-Sequence CNC):** Layered 2D vector sheet ready for Easel, Carbide Create, LightBurn, or Fusion 360.
-- **DXF (R12 ASCII):** Standard CAD layers — `STOCK_BLOCK`, `REG_PINS`, `SEQ_A_CUT`, `SEQ_A_PARALLEL`, `SEQ_A_CONTOUR_ISO`, `SEQ_A_DIFF_GROWTH`, and `SEQ_B_CUT`.
-- **Procedural PDF Plate Pack:** Deterministic seed-driven multi-page A4 landscape comparison and shop archive sheets (via `jsPDF`).
-- **JSON Project State:** Full parametric snapshot for local backup, sharing, and reproducibility.
+Every file above is also individually downloadable directly from the **`06 Export`** modal.
 
 ---
 
 ## Tech Stack & Architecture
+
 - **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, Lucide Icons, Motion, Recharts
-- **3D Rendering:** Three.js `r186` (analytical GLSL optical/acrylic/FEA shaders, procedural PBR CanvasTextures, `RoomEnvironment` PMREM reflections, coalesced on-demand rendering)
-- **Export & Utilities:** `jsPDF`, `jszip`, `qrcode`, `zod`
-- **Core Modules:**
-  - `src/geometry/sculptMeshEngine.ts` — Manifold $C^1$ spoon loft, curvature-adaptive TopoMesh CDF, density step helpers, rim-locking Taubin fairing, edge fillet/chamfer & welded seam normals
-  - `src/geometry/topoMeshOverlay3D.ts` — Pure quad-flow wireframe overlay, triangle-plane iso-elevation contours & sharp edge seam detector
-  - `src/geometry/surfacePatternEngine.ts` — Deterministic Mulberry32 parallel / growth / iso-contour generator
+- **3D Rendering:** Three.js `r186` (analytical GLSL optical/acrylic/FEA shaders, procedural PBR CanvasTextures, `RoomEnvironment` PMREM reflections, on-demand rendering)
+- **Export & Utilities:** `jsPDF` (lazy-loaded), `jszip`, `qrcode`, `zod`
+- **Key Modules:**
+  - `src/geometry/quadSubdivEngine.ts` — Pole-free closed all-quad control cage & Catmull-Clark subdivision engine
+  - `src/geometry/sculptMeshEngine.ts` — 1:1 `topGeometry` + `frontGeometry` synced loft, curvature-adaptive CDF, chord-sag compensation, Taubin fairing & fillet/chamfer
+  - `src/geometry/spoon3DGenerator.ts` — Unified 32-sample parametric 3D generator using pole-free quad subdivision
+  - `src/geometry/topoMeshOverlay3D.ts` — Pure quad-flow wireframe, iso-elevation contours & sharp edge overlay
+  - `src/geometry/surfacePatternEngine.ts` — Deterministic Mulberry32 **lines-only** texture generator (`parallel` & `contour_iso`), double-sequence SVG & 6-layer R12 DXF exporters
   - `src/geometry/patternMeshBuilder.ts` — Single-draw-call merged 3D ridges, grooves, laser wire, plunge dots & CNC stock cage
-  - `src/geometry/studioMaterials.ts` — Procedural hardwood albedo/bump/roughness & stage calibration textures
-  - `src/shaders/hyperWhiteShaders.ts` — Crystal Frosted, Terracotta Ghost, Hyper White, X-Ray & Acrylic Ghost overlay shaders
-  - `src/analysis/pressureAnalysisEngine.ts` — Cantilever beam bending moments, perforations & safety factors
-  - `src/analysis/stressField3D.ts` — Fiber bending stress, shear, elastic deflection & color ramps
-  - `src/geometry/stressHeatmap3D.ts` — Iso-stress contour shader, flex preview, 3D load/fulcrum overlays & section ring
-  - `src/geometry/grainFlow3D.ts` — Live Hankinson anisotropic wood grain fiber overlay & bending retention solver
-  - `src/materials/woodStructuralDataset.ts` — 8-species anisotropic hardwood mechanical & machinability dataset
-  - `src/analysis/cncMachiningCalculator.ts` — Chipload, chip thinning, scallop height, MRR/power, Auto-Tune & progressive 3-axis toolpath builder
-  - `src/analysis/gcodeToolpathEngine.ts` — Metric GRBL/LinuxCNC `.nc` generator with configurable profiling holding tabs
-  - `src/geometry/gcodePreview3D.ts` — 3D G-code toolpath & holding-tab bridge preview overlay
-  - `src/geometry/cncCuttingSim3D.ts` — Animated subtractive wood removal heightfield simulation with cavity AO & chip particles
-  - `src/analysis/localFabricationAdvisor.ts` — 100% local, zero-token deterministic advisor & redacted agent brief generator
-  - `src/utils/securitySanitizer.ts` — Safe JSON import parser, prototype-pollution stripper, URL & plain-text sanitizers
-  - `src/export/mesh3DExportEngine.ts` — Binary STL, Wavefront OBJ, 3MF & CNC Shop Pack ZIP exporters
-  - `src/export/exportEngine.ts` — SVG, layered R12 DXF & JSON exporters
-  - `src/export/proceduralPdfGenerator.ts` — Seed-driven multi-page PDF plate generator
-  - `src/components/viewport/ThreeDStudioViewport.tsx` — Unified WebGL viewport, live opacity controls, TopoMesh & Tabs dock, and auto-arranged HUDs
-  - `src/components/common/CncWoodcraftHUD.tsx` — Floating CNC chipload calculator & wood dataset HUD
-  - `src/components/common/GcodePreviewOverlayHUD.tsx` — Floating 3-axis G-code & cutting simulation HUD
-  - `src/components/common/LocalFabricationAssistantHUD.tsx` — Offline zero-API-key woodcraft & CNC advisor HUD
-  - `src/components/common/SectionBendingAnalyticsHUD.tsx` — Floating bending curve, grain-angle & cross-section stress inspector
-  - `src/components/common/ActionHistoryTreeHUD.tsx` — Transparent floating branching history tree
+  - `src/analysis/stressField3D.ts` & `src/geometry/grainFlow3D.ts` — Euler-Bernoulli stress & Hankinson anisotropic wood grain solver
+  - `src/analysis/cncMachiningCalculator.ts` & `src/analysis/gcodeToolpathEngine.ts` — Chipload physics, Mach3 `.tap`/`.nc` generator, built-in corner L-clamp screw collision checks & warning comment injection
+  - `src/export/exportEngine.ts` — Unified `01–05` ZIP process pack, SVG/DXF, `.stl`/`.obj`/`.3mf`, Seq A/B `.tap`, lazy PDF shop sheet & JSON exporters
+  - `src/export/mesh3DExportEngine.ts` — IEEE-754 binary STL, OBJ, 3MF & shop-pack builders
+  - `src/export/mach3ShopSheetPdf.ts` & `src/export/proceduralPdfGenerator.ts` — Bilingual Mach3 shop traveler & seeded line-texture comparison plates
+  - `src/components/amiga/AmigaWorkbenchMenuBar.tsx` — Unified `01 Stock` → `06 Export` top navigation bar
+  - `src/components/modals/ExportModal.tsx` — Full `06 Export` process pack modal
+  - `src/components/viewport/ThreeDStudioViewport.tsx` — Unified WebGL studio, 12/18 mm plywood L-clamps, red screw collision zones, cutting simulation & docked controls
 
 ---
 
@@ -211,9 +180,7 @@ Kiln-dried (`~12% MC`) mechanical & CNC machinability benchmarks derived from US
 | `W` | Toggle Hankinson **Grain Stress** overlay on wood render |
 | `S` | Toggle permanent **Section View** HUD |
 | `H` | Collapse or expand the bottom control dock |
-| `?` | Open or close the 4-step **Quick Guide** & shortcut sheet |
-
-*Shortcuts are automatically ignored when typing inside input fields or holding Ctrl/Cmd/Alt.*
+| `?` | Open or close the **Quick Guide** & shortcut sheet |
 
 ---
 
@@ -243,6 +210,7 @@ npm start
 ---
 
 ## Contributing
-Pull requests, new hardwood species benchmarks, GRBL/LinuxCNC/Masso post-processor modules, STL/STEP exporters, and UX refinements are warmly welcome under the **MIT License**.
 
-For collaborations, educational partnerships, or custom industrial CAD/CAM deployments of **SpoonGym — Generative spoon generator**, use the in-app **Request Premium Service** form or open an issue on GitHub.
+Pull requests, new hardwood species benchmarks, post-processor modules, and UX refinements are warmly welcome under the **MIT License**.
+
+For collaborations, educational partnerships, or custom industrial CAD/CAM deployments of **SpoonGym**, use the in-app **Request Premium Service** form or open an issue on GitHub.

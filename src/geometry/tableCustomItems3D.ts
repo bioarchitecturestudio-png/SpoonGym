@@ -19,6 +19,11 @@ import {
   ProceduralSurfaceSet,
   ProceduralWoodTextures,
 } from "./studioMaterials";
+import { buildBranchBilletSilhouetteGroup } from "./branchBillet3D";
+import {
+  buildClampScrewZonesGroup,
+  getClampConfigFromStock,
+} from "./clampScrewZones3D";
 
 interface SharedTableTextures {
   brushedSteel: ProceduralSurfaceSet;
@@ -1289,6 +1294,27 @@ export function applyTableClampCollisionVisuals(
 }
 
 /**
+ * Shows or hides the active stock's physical table clamps without rebuilding the bench group.
+ * Prevents duplicate overlapping clamps while the G-code simulator displays its stock-aligned fixture clamps.
+ */
+export function setActiveStockClampsVisible(
+  root: THREE.Object3D | null,
+  activeStockId: string | null,
+  visible: boolean
+): void {
+  if (!root || !activeStockId) return;
+  const prefix = `stock_clamp_${activeStockId}_`;
+  root.traverse((obj) => {
+    if (
+      obj.userData?.clampContainerStockId === activeStockId ||
+      obj.name.startsWith(prefix)
+    ) {
+      obj.visible = visible;
+    }
+  });
+}
+
+/**
  * Builds the refined sci-fi cockpit hybrid CNC table bed, origin array of persisted custom stocks
  * (with inactive shading & visibility control), clamp fixtures, and clickable virtual bench tools.
  */
@@ -1521,6 +1547,18 @@ export function createTableCustomItemsGroup(
     stockMesh.castShadow = false;
     sGrp.add(stockMesh);
 
+    // Semi-transparent scanned/parametric raw branch billet silhouette & fit rings
+    if (s.branchScan) {
+      const branchGrp = buildBranchBilletSilhouetteGroup(
+        s.branchScan,
+        s.lengthMm,
+        s.thicknessMm,
+        isLightStage,
+        false
+      );
+      sGrp.add(branchGrp);
+    }
+
     // Soft contact AO shadow grounding the stock billet to the drafting bed
     addContactShadow(
       sGrp,
@@ -1580,17 +1618,35 @@ export function createTableCustomItemsGroup(
 
     // Machined clamps with knurled brass thumbnuts, grip pads, and lock ring indicators
     const clampContainer = new THREE.Group();
-    buildStockClamps(
-      clampContainer,
-      s,
-      s.isActive || !shadeInactive ? clampMat : dimClampMat,
-      brassMat,
-      rubberMat,
-      steelMat,
-      accentMat,
-      isLocked,
-      tex.contactShadow
-    );
+    clampContainer.name = `stock_clamps_container_${s.id}`;
+    clampContainer.userData.clampContainerStockId = s.id;
+    const clampCfg = getClampConfigFromStock(s);
+    if (s.clampStyle === "corner_l" && clampCfg) {
+      const plyLClamps = buildClampScrewZonesGroup(
+        s.lengthMm,
+        s.widthMm,
+        s.thicknessMm,
+        clampCfg,
+        false,
+        {
+          showCoordLabels: clampCfg.showHoleCoords !== false,
+          isLightStage,
+        }
+      );
+      clampContainer.add(plyLClamps);
+    } else {
+      buildStockClamps(
+        clampContainer,
+        s,
+        s.isActive || !shadeInactive ? clampMat : dimClampMat,
+        brassMat,
+        rubberMat,
+        steelMat,
+        accentMat,
+        isLocked,
+        tex.contactShadow
+      );
+    }
     sGrp.add(clampContainer);
 
     const bitSummary = s.machining
@@ -1612,7 +1668,9 @@ export function createTableCustomItemsGroup(
     });
     // Tag physical clamp meshes specifically so emergent hover tags distinguish Clamps vs Stock
     const clampName =
-      s.clampStyle === "corner_l"
+      s.clampStyle === "corner_l" && clampCfg
+        ? `4-Pt L-Clamp (${clampCfg.plywoodThicknessMm}mm Ply${clampCfg.cylindricalBark ? " · Bark" : ""})`
+        : s.clampStyle === "corner_l"
         ? "Corner L-Clamp"
         : s.clampStyle === "low_profile"
         ? "Low-Profile Toe Clamp"

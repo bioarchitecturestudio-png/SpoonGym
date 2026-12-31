@@ -17,6 +17,7 @@ import {
   GcodeCollisionEvent,
   GcodeCollisionReport,
 } from "../../analysis/gcodeVerificationEngine";
+import { useLanguage } from "../../state/useLanguage";
 
 interface Mach3DroCardProps {
   program: GcodeProgram;
@@ -61,6 +62,8 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
   onJumpToCollision,
   onClose,
 }) => {
+  const { language } = useLanguage();
+  const isEs = language === "es";
   const [zeroOffset, setZeroOffset] = useState({ x: 0, y: 0, z: 0 });
   const [showHitsList, setShowHitsList] = useState(false);
 
@@ -132,7 +135,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
             title={hasZero ? "Restore G54 machine zero" : "Temporarily zero DRO display at current position"}
           >
             {hasZero ? <RotateCcw className="w-2.5 h-2.5" /> : <Crosshair className="w-2.5 h-2.5" />}
-            <span>{hasZero ? "G54" : "Zero"}</span>
+            <span>{hasZero ? "G54" : isEs ? "Cero" : "Zero"}</span>
           </button>
           <button
             onClick={onClose}
@@ -176,7 +179,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       {/* Feed / Spindle / Block / Layer Telemetry */}
       <div className="px-3 py-1.5 grid grid-cols-2 gap-x-2 gap-y-1 text-[8.5px] tabular-nums">
         <div className="flex justify-between">
-          <span className={muted}>FEED</span>
+          <span className={muted}>{isEs ? "AVANCE" : "FEED"}</span>
           <span className="font-bold">
             {activeMove ? Math.round(activeMove.feedMmMin) : 0}
           </span>
@@ -186,13 +189,13 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
           <span className="font-bold">S{program.rpm}</span>
         </div>
         <div className="flex justify-between">
-          <span className={muted}>BLOCK</span>
+          <span className={muted}>{isEs ? "BLOQUE" : "BLOCK"}</span>
           <span className="font-bold">
             N{activeMove ? activeMove.lineNo * 10 : 0}
           </span>
         </div>
         <div className="flex justify-between">
-          <span className={muted}>LAYER</span>
+          <span className={muted}>{isEs ? "CAPA" : "LAYER"}</span>
           <span className="font-bold">
             {layerTraceEnabled && activeLayer
               ? `L${activeLayer.index + 1}/${program.layers.length}`
@@ -200,7 +203,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
           </span>
         </div>
         <div className="flex justify-between">
-          <span className={muted}>CHIP</span>
+          <span className={muted}>{isEs ? "VIRUTA" : "CHIP"}</span>
           <span className="font-bold">
             {activeMove && activeMove.kind !== "rapid"
               ? `${activeMove.chiploadMm.toFixed(3)}`
@@ -208,7 +211,7 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
           </span>
         </div>
         <div className="flex justify-between items-center">
-          <span className={muted}>QUAL</span>
+          <span className={muted}>{isEs ? "CALID" : "QUAL"}</span>
           <span className="inline-flex items-center gap-1 font-bold uppercase">
             <span
               className="w-1.5 h-1.5 rounded-full"
@@ -225,7 +228,9 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
       {/* Live Feed-Rate Override (FRO) */}
       <div className="px-3 py-1.5 space-y-1">
         <div className="flex items-center justify-between text-[8.5px] tabular-nums">
-          <span className={`font-bold uppercase ${muted}`}>Feed Override</span>
+          <span className={`font-bold uppercase ${muted}`}>
+            {isEs ? "Anulación Avance" : "Feed Override"}
+          </span>
           <div className="flex items-center gap-1.5">
             <span className="font-bold">{feedOverridePct}%</span>
             {feedOverridePct !== 100 && (
@@ -280,7 +285,11 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
               )}
               <span>
                 {totalHits === 0
-                  ? "Clear · No Hits"
+                  ? isEs
+                    ? "Libre · Sin choques"
+                    : "Clear · No Hits"
+                  : isEs
+                  ? `${totalHits} Choque${totalHits === 1 ? "" : "s"}`
                   : `${totalHits} Hit${totalHits === 1 ? "" : "s"}`}
               </span>
             </button>
@@ -293,17 +302,27 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
                     : "bg-white text-slate-950 border-white"
                   : chipOff
               }`}
-              title="Toggle 3D collision warning beacons on the stock"
+              title={isEs ? "Mostrar/ocultar balizas de colisión 3D" : "Toggle 3D collision warning beacons on the stock"}
             >
-              Beacons
+              {isEs ? "Balizas" : "Beacons"}
             </button>
           </div>
 
-          {totalHits > 0 && (
+          {(totalHits > 0 || collisionReport.minScrewClearanceMm !== null) && (
             <div className="flex flex-wrap gap-1 text-[7.5px] tabular-nums font-bold uppercase">
               {collisionReport.clampHits > 0 && (
                 <span className="px-1 rounded bg-red-500/15 text-red-500 border border-red-500/30">
-                  Clamp {collisionReport.clampHits}
+                  L-Clamp {collisionReport.clampHits}
+                </span>
+              )}
+              {collisionReport.screwHits > 0 && (
+                <span className="px-1 rounded bg-red-500/20 text-red-400 border border-red-500/40">
+                  Screw {collisionReport.screwHits}
+                </span>
+              )}
+              {collisionReport.bowlScrewHits > 0 && (
+                <span className="px-1 rounded bg-rose-600/25 text-rose-300 border border-rose-500/50">
+                  Bowl×Screw {collisionReport.bowlScrewHits}
                 </span>
               )}
               {collisionReport.floorHits > 0 && (
@@ -319,6 +338,19 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
               {collisionReport.rapidStrikes > 0 && (
                 <span className="px-1 rounded bg-amber-500/15 text-amber-500 border border-amber-500/30">
                   Rapid {collisionReport.rapidStrikes}
+                </span>
+              )}
+              {collisionReport.minScrewClearanceMm !== null && (
+                <span
+                  className={`px-1 rounded border ${
+                    collisionReport.minScrewClearanceMm > 0
+                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                      : "bg-red-500/20 text-red-400 border-red-500/40"
+                  }`}
+                >
+                  {collisionReport.minScrewClearanceMm > 0
+                    ? `Clr +${collisionReport.minScrewClearanceMm.toFixed(1)}mm`
+                    : `Overlap ${collisionReport.minScrewClearanceMm.toFixed(1)}mm`}
                 </span>
               )}
             </div>
@@ -345,7 +377,9 @@ export const Mach3DroCard: React.FC<Mach3DroCardProps> = ({
 
       {/* Keyboard Hint Footer */}
       <div className={`px-3 pb-2.5 pt-1 text-[7.5px] text-center ${muted}`}>
-        Space Run · ←/→ Move · [ / ] Layer · F Fit
+        {isEs
+          ? "Espacio Play · ←/→ Mover · [ / ] Capa · F Ajustar"
+          : "Space Run · ←/→ Move · [ / ] Layer · F Fit"}
       </div>
     </aside>
   );

@@ -8,6 +8,68 @@ import {
   exportDoubleSequenceCncSvg,
   exportDoubleSequenceCncDxf,
 } from "../geometry/surfacePatternEngine";
+import { buildFastSculptSpoonMesh } from "../geometry/sculptMeshEngine";
+import {
+  exportBufferGeometryToBinaryStl,
+  exportSpoonToObj,
+  exportSpoonTo3mfBlob,
+} from "./mesh3DExportEngine";
+import {
+  DEFAULT_CNC_CALC_INPUT,
+  computeCncMachining,
+} from "../analysis/cncMachiningCalculator";
+import {
+  DEFAULT_GCODE_PRECISION_CONFIG,
+  GcodeSequence,
+  buildGcodeToolpathProgram,
+} from "../analysis/gcodeToolpathEngine";
+import { StructuralWoodId } from "../materials/woodStructuralDataset";
+
+function resolveStructuralWoodId(renderStyle?: string): StructuralWoodId {
+  const known: StructuralWoodId[] = [
+    "wood_walnut",
+    "wood_maple",
+    "wood_cherry",
+    "wood_olive",
+    "wood_ash",
+  ];
+  return known.includes(renderStyle as StructuralWoodId)
+    ? (renderStyle as StructuralWoodId)
+    : "wood_walnut";
+}
+
+function buildExportGcodeProgram(design: DesignState, sequence: GcodeSequence) {
+  const woodId = resolveStructuralWoodId(design.displaySettings.renderStyle);
+  const cncInput = {
+    ...DEFAULT_CNC_CALC_INPUT,
+    woodId,
+  };
+  const cncResult = computeCncMachining(cncInput, design.parameters);
+  const mesh = buildFastSculptSpoonMesh(
+    design.parameters,
+    design.topGeometry,
+    design.frontGeometry
+  );
+  const midX = mesh.midX;
+  mesh.geometry.dispose();
+  return buildGcodeToolpathProgram(
+    design.parameters,
+    design.topGeometry,
+    cncInput,
+    cncResult,
+    sequence,
+    midX,
+    {
+      postProcessor: "mach3",
+      finishStrategy: "raster",
+      originMode: "corner",
+      originCode: "G54",
+      clampStyle: "corner_l",
+      stockLabel: design.name,
+      precision: DEFAULT_GCODE_PRECISION_CONFIG,
+    }
+  );
+}
 
 /**
  * Generates clean production-ready SVG
@@ -229,15 +291,78 @@ export function exportDesignToDxf(design: DesignState): string {
 }
 
 /**
- * Compiles complete digital manufacturing handoff ZIP package
+ * Compiles complete digital manufacturing handoff ZIP package organized by pipeline stage:
+ * - 01_Stock_And_Fixtures/
+ * - 02_Vector_Diagrams/ (includes BOTH diagrams: dimensioned technical drawing & double-seq CNC)
+ * - 03_3D_Mesh_STL/ (binary Z-up .stl + .obj + .3mf from pole-free Catmull-Clark quads)
+ * - 04_GCode/ (Mach3 Seq A & Seq B .tap with corner L-clamp screw collision warning comments)
+ * - 05_Documentation/ (Mach3 PDF shop sheet, design JSON, metadata, and manufacturing README)
  */
 export async function generateManufacturingZip(design: DesignState): Promise<Blob> {
   const zip = new JSZip();
 
   const svgContent = exportDesignToSvg(design, false);
   const svgWithDimsContent = exportDesignToSvg(design, true);
+  const doubleSeqSvg = exportDoubleSequenceCncSvg(design);
+  const doubleSeqDxf = exportDoubleSequenceCncDxf(design);
   const jsonContent = JSON.stringify(design, null, 2);
   const dxfContent = exportDesignToDxf(design);
+
+  // Build pole-free Catmull-Clark quad mesh synced to 02 Top & Front vectors
+  const meshResult = buildFastSculptSpoonMesh(
+    design.parameters,
+    design.topGeometry,
+    design.frontGeometry
+  );
+  const stlBuffer = exportBufferGeometryToBinaryStl(
+    meshResult.geometry,
+    `SpoonGym ${design.id} Quad Subdiv (mm, Z-up)`,
+    true
+  );
+  const objText = exportSpoonToObj(meshResult.geometry, [], {
+    cadZUp: true,
+    objectName: design.name,
+  });
+  let threeMfBlob: Blob | null = null;
+  try {
+    threeMfBlob = await exportSpoonTo3mfBlob(meshResult.geometry, "#7a5234", design.name);
+  } catch {
+    threeMfBlob = null;
+  }
+  const meshStats = meshResult.meshStats;
+  meshResult.geometry.dispose();
+
+  // Build Mach3 Seq A & Seq B G-code programs with built-in corner L-clamp screw checks
+  const progA = buildExportGcodeProgram(design, "A");
+  const progB = buildExportGcodeProgram(design, "B");
+
+  // Lazy-load PDF generator so main bundle stays fast
+  let pdfBlob: Blob | null = null;
+  try {
+    const { buildMach3ShopSheetPdfBlob } = await import("./mach3ShopSheetPdf");
+    pdfBlob = buildMach3ShopSheetPdfBlob(progA, DEFAULT_GCODE_PRECISION_CONFIG, design.name);
+  } catch {
+    pdfBlob = null;
+  }
+
+  const fixtureSpec = {
+    designId: design.id,
+    stockBoundingBoxMm: design.manufacturingMetadata.boundingBox,
+    surfacePatternMode: design.parameters.surfacePattern?.mode ?? "hybrid",
+    surfacePatternSeed: design.parameters.surfacePattern?.seed ?? 4072,
+    plywoodClampOptionsMm: [12, 18],
+    clampStyle: "corner_l_4_point",
+    meshTopology: {
+      builder: "Catmull-Clark Pole-Free Quad Subdivision",
+      vertices: meshStats.vertices,
+      triangles: meshStats.triangles,
+      edges: meshStats.edges,
+      segmentsX: meshStats.segmentsX,
+      segmentsRadial: meshStats.segmentsRadial,
+    },
+    seqAClampWarnings: progA.warnings,
+    seqAEstMinutes: Number(progA.estMinutes.toFixed(1)),
+  };
 
   const metadata = {
     designId: design.id,
@@ -248,53 +373,88 @@ export async function generateManufacturingZip(design: DesignState): Promise<Blo
     manufacturingMetadata: design.manufacturingMetadata,
     customerMetadata: design.customerMetadata,
     designStats: design.designStats,
+    meshStats,
     exportedAt: new Date().toISOString(),
-    generator: "SpoonGym — Generative spoon generator v1.0",
+    generator: "SpoonGym — Parametric Woodcraft & Mach3 CNC Studio",
   };
 
   const readme = `=====================================================
-SPOONGYM — GENERATIVE SPOON GENERATOR PACKAGE
+SPOONGYM — COMPLETE PROCESS MANUFACTURING PACKAGE
 =====================================================
 Design ID: ${design.id}
 Version: v${design.version}
 Product Name: ${design.name}
 Category: ${design.category}
+Pattern Mode: ${(design.parameters.surfacePattern?.mode ?? "hybrid").toUpperCase()} (Lines-only; Seed #${design.parameters.surfacePattern?.seed ?? 4072})
 Generated Date: ${new Date().toLocaleString()}
 
-1. PACKAGE CONTENTS:
---------------------
-- /design.svg           : Clean vector geometry with 1:1 physical mm scaling
-- /design_drawings.svg  : Vector geometry with engineering dimension overlays
-- /design.dxf           : CNC CAM-ready DXF polyline geometry for milling/laser
-- /design.json          : Complete canonical DesignState for deterministic reconstruction
-- /metadata.json        : Physical parameters, bounding box, and tooling metadata
+1. PIPELINE-ORGANIZED CONTENTS:
+-------------------------------
+01_Stock_And_Fixtures/
+  - fixture_metadata.json          : Stock billet bounds, 12/18 mm plywood corner L-clamp spec & quad mesh stats
 
-2. PHYSICAL SPECIFICATIONS:
---------------------------
-- Overall Length: ${design?.parameters?.overallLength ?? 180} mm (${((design?.parameters?.overallLength ?? 180) * 0.03937).toFixed(2)} in)
-- Max Bowl Width: ${design?.parameters?.maximumWidth ?? 48} mm (${((design?.parameters?.maximumWidth ?? 48) * 0.03937).toFixed(2)} in)
-- Bowl Depth    : ${design?.parameters?.bowlDepth ?? 18} mm
-- Handle Thickness: ${design?.parameters?.handleThickness ?? 14} mm
-- Estimated Weight: ${design.manufacturingMetadata.estimatedWeightGrams} g
-- Recommended Woods: ${design.manufacturingMetadata.recommendedWoodTypes.join(", ")}
+02_Vector_Diagrams/
+  - 01_design_drawings.svg         : Diagram 1 — Dimensioned technical drawing (mm)
+  - 02_double_sequence_cnc.svg     : Diagram 2 — Double-sequence CNC flip (Seq A/B + pins + lines)
+  - design_vector.svg              : Clean 1:1 Bézier silhouette for laser/CAM
+  - design.dxf                     : Single-layer AutoCAD R12 DXF outline
+  - design_cnc_double_sequence.dxf : Layered R12 DXF (STOCK_BLOCK, REG_PINS, SEQ_A_CUT, SEQ_A_PARALLEL, SEQ_A_CONTOUR_ISO, SEQ_B_CUT)
 
-3. FABRICATION GUIDELINES:
---------------------------
-- Bounding Box Blank: ${design.manufacturingMetadata.boundingBox.length}mm x ${design.manufacturingMetadata.boundingBox.width}mm x ${design.manufacturingMetadata.boundingBox.depth}mm
-- Recommended Tooling: 6mm / 12mm flat-end roughing mill + 6mm ball-nose contour mill
-- Food-Safe Finish: Pure tung oil or organic beeswax & mineral oil dip.
+03_3D_Mesh_STL/
+  - spoon_quad_subdiv_zup.stl      : Binary IEEE-754 STL (mm, Z-up), pole-free Catmull-Clark quad subdivision
+  - spoon_quad_subdiv.obj          : Wavefront OBJ (mm, Z-up)${threeMfBlob ? "\n  - spoon_quad_subdiv.3mf          : 3MF CAD/CAM archive (mm, Z-up)" : ""}
 
-All production subject to final manufacturing confirmation.
+04_GCode/
+  - seqA_mach3.tap                 : Mach3 Sequence A (top face cavity & lines) with L-clamp screw collision comments
+  - seqB_mach3.tap                 : Mach3 Sequence B (flipped underside relief) with L-clamp screw collision comments
+
+05_Documentation/
+  - design_state.json              : Canonical DesignState for deterministic reload${pdfBlob ? "\n  - mach3_shop_sheet.pdf           : Printable 1-page Letter Mach3 shop traveler (ENG/ESP-MX)" : ""}
+  - metadata.json                  : Physical parameters, bounding box, mesh & tooling metadata
+  - README_MANUFACTURING.txt       : This process reference
+
+2. PHYSICAL & MESH SPECIFICATIONS:
+----------------------------------
+- Overall Length : ${design?.parameters?.overallLength ?? 220} mm (${((design?.parameters?.overallLength ?? 220) * 0.03937).toFixed(2)} in)
+- Max Bowl Width : ${design?.parameters?.maximumWidth ?? 48} mm (${((design?.parameters?.maximumWidth ?? 48) * 0.03937).toFixed(2)} in)
+- Bowl Depth     : ${design?.parameters?.bowlDepth ?? 14} mm
+- Handle Thick.  : ${design?.parameters?.handleThickness ?? 12} mm
+- Est. Weight    : ${design.manufacturingMetadata.estimatedWeightGrams} g
+- Quad Subdiv    : ${meshStats.segmentsX}x${meshStats.segmentsRadial} (${meshStats.vertices} verts / ${meshStats.triangles} tris, max valence 4)
+- 02<->03 Sync   : Top & Front 2D Bézier paths sampled identically (32 pts/seg) into 3D sculpt
+
+3. MACH3 WORKSHOP SAFETY (ESPAÑOL DE MÉXICO):
+---------------------------------------------
+- Verifica que los 4 tornillos de las prensas en L (triplay 12 o 18 mm) queden fuera de la ruta de corte.
+- Revisa los comentarios de advertencia al inicio de seqA_mach3.tap y seqB_mach3.tap antes de presionar Cycle Start.
+- Para ramas naturales con corteza, realiza primero la pasada de planeado (auto-skim) antes del desbaste.
+
+All production subject to final workshop verification.
 =====================================================`;
 
-  zip.file("design.svg", svgContent);
-  zip.file("design_drawings.svg", svgWithDimsContent);
-  zip.file("design_cnc_double_sequence.svg", exportDoubleSequenceCncSvg(design));
-  zip.file("design_cnc_double_sequence.dxf", exportDoubleSequenceCncDxf(design));
-  zip.file("design.json", jsonContent);
-  zip.file("design.dxf", dxfContent);
-  zip.file("metadata.json", JSON.stringify(metadata, null, 2));
-  zip.file("README_MANUFACTURING.txt", readme);
+  zip.file("01_Stock_And_Fixtures/fixture_metadata.json", JSON.stringify(fixtureSpec, null, 2));
+
+  zip.file("02_Vector_Diagrams/01_design_drawings.svg", svgWithDimsContent);
+  zip.file("02_Vector_Diagrams/02_double_sequence_cnc.svg", doubleSeqSvg);
+  zip.file("02_Vector_Diagrams/design_vector.svg", svgContent);
+  zip.file("02_Vector_Diagrams/design.dxf", dxfContent);
+  zip.file("02_Vector_Diagrams/design_cnc_double_sequence.dxf", doubleSeqDxf);
+
+  zip.file("03_3D_Mesh_STL/spoon_quad_subdiv_zup.stl", stlBuffer);
+  zip.file("03_3D_Mesh_STL/spoon_quad_subdiv.obj", objText);
+  if (threeMfBlob) {
+    zip.file("03_3D_Mesh_STL/spoon_quad_subdiv.3mf", threeMfBlob);
+  }
+
+  zip.file("04_GCode/seqA_mach3.tap", progA.gcodeText);
+  zip.file("04_GCode/seqB_mach3.tap", progB.gcodeText);
+
+  zip.file("05_Documentation/design_state.json", jsonContent);
+  zip.file("05_Documentation/metadata.json", JSON.stringify(metadata, null, 2));
+  zip.file("05_Documentation/README_MANUFACTURING.txt", readme);
+  if (pdfBlob) {
+    zip.file("05_Documentation/mach3_shop_sheet.pdf", pdfBlob);
+  }
 
   return await zip.generateAsync({ type: "blob" });
 }
@@ -335,6 +495,66 @@ export function downloadCncDoubleSequenceDxf(design: DesignState) {
   const content = exportDoubleSequenceCncDxf(design);
   const blob = new Blob([content], { type: "application/dxf;charset=utf-8" });
   triggerFileDownload(blob, `${design.id}_cnc_double_seq_seed_${design.parameters.surfacePattern?.seed ?? 4072}.dxf`);
+}
+
+export function downloadSculptStlFile(design: DesignState) {
+  const mesh = buildFastSculptSpoonMesh(
+    design.parameters,
+    design.topGeometry,
+    design.frontGeometry
+  );
+  const buf = exportBufferGeometryToBinaryStl(
+    mesh.geometry,
+    `SpoonGym ${design.id} Quad Subdiv (mm, Z-up)`,
+    true
+  );
+  mesh.geometry.dispose();
+  triggerFileDownload(
+    new Blob([buf], { type: "application/octet-stream" }),
+    `${design.id}_quad_subdiv_zup.stl`
+  );
+}
+
+export function downloadSculptObjFile(design: DesignState) {
+  const mesh = buildFastSculptSpoonMesh(
+    design.parameters,
+    design.topGeometry,
+    design.frontGeometry
+  );
+  const objText = exportSpoonToObj(mesh.geometry, [], {
+    cadZUp: true,
+    objectName: design.name,
+  });
+  mesh.geometry.dispose();
+  triggerFileDownload(
+    new Blob([objText], { type: "text/plain;charset=utf-8" }),
+    `${design.id}_quad_subdiv.obj`
+  );
+}
+
+export async function downloadSculpt3mfFile(design: DesignState) {
+  const mesh = buildFastSculptSpoonMesh(
+    design.parameters,
+    design.topGeometry,
+    design.frontGeometry
+  );
+  const blob = await exportSpoonTo3mfBlob(mesh.geometry, "#7a5234", design.name);
+  mesh.geometry.dispose();
+  triggerFileDownload(blob, `${design.id}_quad_subdiv.3mf`);
+}
+
+export function downloadGcodeTapFile(design: DesignState, sequence: GcodeSequence) {
+  const prog = buildExportGcodeProgram(design, sequence);
+  triggerFileDownload(
+    new Blob([prog.gcodeText], { type: "text/plain;charset=utf-8" }),
+    `${design.id}_seq${sequence}_mach3.tap`
+  );
+}
+
+export async function downloadMach3ShopSheetForDesign(design: DesignState) {
+  const prog = buildExportGcodeProgram(design, "A");
+  const { downloadMach3ShopSheetPdf } = await import("./mach3ShopSheetPdf");
+  downloadMach3ShopSheetPdf(prog, DEFAULT_GCODE_PRECISION_CONFIG, design.name);
 }
 
 export function downloadJsonFile(design: DesignState) {

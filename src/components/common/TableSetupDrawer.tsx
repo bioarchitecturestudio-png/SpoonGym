@@ -39,6 +39,7 @@ import {
   applyTableSetupPreset,
   TABLE_SETUP_PRESETS,
 } from "../../geometry/tablePresets";
+import { computePlywoodLClampHoleCoords } from "../../geometry/clampScrewZones3D";
 
 interface TableSetupDrawerProps {
   tableSetup: TableSetupConfig;
@@ -48,6 +49,7 @@ interface TableSetupDrawerProps {
   onChange: (next: TableSetupConfig) => void;
   onTriggerToolAction?: (kind: TableToolKind) => void;
   onOpenBatchExport?: () => void;
+  onOpenPrecisionLab?: (tab: "cam" | "scanner" | "clamps") => void;
   onClose: () => void;
 }
 
@@ -99,10 +101,12 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
   activeToolActions,
   onTriggerToolAction,
   onOpenBatchExport,
+  onOpenPrecisionLab,
   onClose,
 }) => {
   const [tab, setTab] = useState<"stocks" | "bits" | "tools" | "deck">("stocks");
   const [expandedCncStockId, setExpandedCncStockId] = useState<string | null>(null);
+  const [copiedClampId, setCopiedClampId] = useState<string | null>(null);
   const [bitImportMsg, setBitImportMsg] = useState<string | null>(null);
   const bitFileInputRef = useRef<HTMLInputElement | null>(null);
   const customTools: CustomCncToolItem[] =
@@ -440,6 +444,31 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
 
       {/* Scrollable Body */}
       <div className="p-2.5 overflow-y-auto space-y-2 text-[9px]">
+        {onOpenPrecisionLab && (
+          <div className="grid grid-cols-3 gap-1 pb-1.5 border-b border-current/10">
+            <button
+              onClick={() => onOpenPrecisionLab("cam")}
+              className={`py-1.5 px-1 rounded border text-[7.5px] font-bold uppercase ${chipOff}`}
+              title="Mach3 Multi-Op Tooling & Tolerances"
+            >
+              Mach3 Lab
+            </button>
+            <button
+              onClick={() => onOpenPrecisionLab("scanner")}
+              className={`py-1.5 px-1 rounded border text-[7.5px] font-bold uppercase ${chipOff}`}
+              title="Scan 3D Branch Stock Volume (STL/OBJ)"
+            >
+              Scan Stock
+            </button>
+            <button
+              onClick={() => onOpenPrecisionLab("clamps")}
+              className={`py-1.5 px-1 rounded border text-[7.5px] font-bold uppercase ${chipOff}`}
+              title="Generate CNC Plywood Clamps"
+            >
+              Ply Clamps
+            </button>
+          </div>
+        )}
         {tab === "stocks" && (
           <>
             <div className="flex items-center justify-between gap-1.5 pb-1">
@@ -612,6 +641,224 @@ export const TableSetupDrawer: React.FC<TableSetupDrawerProps> = ({
                       </select>
                     </label>
                   </div>
+
+                  {/* 12 mm / 18 mm Interlocking Plywood L-Clamp Fixture & Exact Screw Hole Coords */}
+                  {s.clampStyle === "corner_l" && (() => {
+                    const pCfg = s.clampConfig;
+                    const holeSpecs = pCfg
+                      ? computePlywoodLClampHoleCoords(s.lengthMm, s.widthMm, s.thicknessMm, pCfg)
+                      : null;
+                    const ensureCfg = (ply: 12 | 18) =>
+                      updateStock(s.id, {
+                        clampConfig: {
+                          plywoodThicknessMm: ply,
+                          screwInsetMm: pCfg?.screwInsetMm ?? 18,
+                          screwDepthMm: pCfg?.screwDepthMm ?? 20,
+                          includeGusset: pCfg?.includeGusset ?? true,
+                          cylindricalBark: pCfg?.cylindricalBark ?? false,
+                          showHoleCoords: pCfg?.showHoleCoords ?? true,
+                        },
+                      });
+                    const copyHoleCoords = async () => {
+                      if (!holeSpecs) return;
+                      const header = `${s.originCode ?? "G54"} ${s.name} — ${holeSpecs[0].plywoodThicknessMm}mm Plywood L-Clamps (Pilot Ø${holeSpecs[0].pilotDrillMm}mm, CS Ø${holeSpecs[0].countersinkMm}mm)`;
+                      const rows = holeSpecs.map(
+                        (sp) =>
+                          `${sp.label}: Table(X${sp.tableScrew.cncX.toFixed(1)}, Y${sp.tableScrew.cncY.toFixed(1)}) | Stock S1(X${sp.stockScrews[0].cncX.toFixed(1)}, Y${sp.stockScrews[0].cncY.toFixed(1)}, Z${sp.stockScrews[0].cncZ.toFixed(1)}) S2(X${sp.stockScrews[1].cncX.toFixed(1)}, Y${sp.stockScrews[1].cncY.toFixed(1)}, Z${sp.stockScrews[1].cncZ.toFixed(1)})`
+                      );
+                      try {
+                        await navigator.clipboard.writeText([header, ...rows].join("\n"));
+                        setCopiedClampId(s.id);
+                        setTimeout(() => setCopiedClampId(null), 1600);
+                      } catch {
+                        // Clipboard blocked in restricted iframe
+                      }
+                    };
+                    return (
+                      <div
+                        className={`p-2 rounded-lg space-y-1.5 border ${
+                          isLightStage
+                            ? "bg-amber-50/70 border-amber-700/20"
+                            : "bg-amber-500/[0.06] border-amber-400/25"
+                        } ${isLocked ? "opacity-60" : ""}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[7.5px] font-bold uppercase ${isLightStage ? "text-amber-900" : "text-amber-300"}`}>
+                            Mach3 L-Clamp Fixture
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              disabled={isLocked}
+                              onClick={() => updateStock(s.id, { clampConfig: undefined })}
+                              className={`px-1.5 py-0.5 rounded border text-[7px] font-bold uppercase ${
+                                !pCfg ? chipOn : chipOff
+                              }`}
+                              title="Anodized aluminum corner L-clamp"
+                            >
+                              Alum
+                            </button>
+                            <button
+                              disabled={isLocked}
+                              onClick={() => ensureCfg(12)}
+                              className={`px-1.5 py-0.5 rounded border text-[7px] font-bold uppercase ${
+                                pCfg?.plywoodThicknessMm === 12 ? chipOn : chipOff
+                              }`}
+                              title="12 mm 9-ply birch/pine plywood corner L-clamps"
+                            >
+                              12mm
+                            </button>
+                            <button
+                              disabled={isLocked}
+                              onClick={() => ensureCfg(18)}
+                              className={`px-1.5 py-0.5 rounded border text-[7px] font-bold uppercase ${
+                                pCfg?.plywoodThicknessMm === 18 ? chipOn : chipOff
+                              }`}
+                              title="18 mm 13-ply hardwood plywood corner L-clamps"
+                            >
+                              18mm
+                            </button>
+                          </div>
+                        </div>
+
+                        {pCfg && holeSpecs && (
+                          <>
+                            <div className="grid grid-cols-2 gap-1">
+                              <label className="space-y-0.5">
+                                <span className={`text-[6.5px] uppercase ${muted}`}>Inset X mm</span>
+                                <input
+                                  type="number"
+                                  min={8}
+                                  max={60}
+                                  step={1}
+                                  disabled={isLocked}
+                                  value={pCfg.screwInsetMm}
+                                  onChange={(e) =>
+                                    updateStock(s.id, {
+                                      clampConfig: {
+                                        ...pCfg,
+                                        screwInsetMm: Math.max(8, Math.min(60, Number(e.target.value) || 18)),
+                                      },
+                                    })
+                                  }
+                                  className={`${inputCls} w-full`}
+                                />
+                              </label>
+                              <label className="space-y-0.5">
+                                <span className={`text-[6.5px] uppercase ${muted}`}>Depth mm</span>
+                                <input
+                                  type="number"
+                                  min={8}
+                                  max={40}
+                                  step={1}
+                                  disabled={isLocked}
+                                  value={pCfg.screwDepthMm}
+                                  onChange={(e) =>
+                                    updateStock(s.id, {
+                                      clampConfig: {
+                                        ...pCfg,
+                                        screwDepthMm: Math.max(8, Math.min(40, Number(e.target.value) || 20)),
+                                      },
+                                    })
+                                  }
+                                  className={`${inputCls} w-full`}
+                                />
+                              </label>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[7px]">
+                              <label className="flex items-center gap-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={isLocked}
+                                  checked={pCfg.cylindricalBark}
+                                  onChange={(e) =>
+                                    updateStock(s.id, {
+                                      clampConfig: { ...pCfg, cylindricalBark: e.target.checked },
+                                    })
+                                  }
+                                  className="accent-amber-400"
+                                />
+                                <span>Bark</span>
+                              </label>
+                              <label className="flex items-center gap-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={isLocked}
+                                  checked={pCfg.includeGusset}
+                                  onChange={(e) =>
+                                    updateStock(s.id, {
+                                      clampConfig: { ...pCfg, includeGusset: e.target.checked },
+                                    })
+                                  }
+                                  className="accent-amber-400"
+                                />
+                                <span>90° Gusset</span>
+                              </label>
+                              <label className="flex items-center gap-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={isLocked}
+                                  checked={pCfg.showHoleCoords !== false}
+                                  onChange={(e) =>
+                                    updateStock(s.id, {
+                                      clampConfig: { ...pCfg, showHoleCoords: e.target.checked },
+                                    })
+                                  }
+                                  className="accent-sky-400"
+                                />
+                                <span>3D Coords</span>
+                              </label>
+                            </div>
+
+                            <div
+                              className={`rounded border p-1.5 space-y-1 font-mono text-[6.8px] tabular-nums ${
+                                isLightStage
+                                  ? "bg-white/75 border-amber-800/15 text-slate-800"
+                                  : "bg-[#060e1c]/90 border-white/10 text-slate-200"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className={`font-bold uppercase ${isLightStage ? "text-amber-900" : "text-amber-300"}`}>
+                                  {s.originCode ?? "G54"} Hole Coords · Ø{holeSpecs[0].pilotDrillMm.toFixed(1)} / CS Ø{holeSpecs[0].countersinkMm.toFixed(1)}
+                                </span>
+                                <button
+                                  onClick={copyHoleCoords}
+                                  className={`px-1 py-0.5 rounded border text-[6.5px] font-bold uppercase flex items-center gap-0.5 ${chipOff}`}
+                                  title="Copy exact Mach3 screw hole coordinates"
+                                >
+                                  {copiedClampId === s.id ? (
+                                    <Check className="w-2.5 h-2.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-2.5 h-2.5" />
+                                  )}
+                                  {copiedClampId === s.id ? "Copied" : "Copy"}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-[20px_1fr_1fr] gap-x-1 gap-y-0.5">
+                                <span className={muted}>Cor</span>
+                                <span className={muted}>Table (X,Y)</span>
+                                <span className={muted}>Stock S1/S2 (X,Z)</span>
+                                {holeSpecs.map((sp) => (
+                                  <React.Fragment key={sp.label}>
+                                    <span className="font-bold text-amber-400">{sp.label}</span>
+                                    <span>
+                                      {sp.tableScrew.cncX.toFixed(1)},{sp.tableScrew.cncY.toFixed(1)}
+                                    </span>
+                                    <span>
+                                      {sp.stockScrews[0].cncX.toFixed(0)}/{sp.stockScrews[1].cncX.toFixed(0)} · Z
+                                      {Math.abs(sp.stockScrews[0].cncZ - sp.stockScrews[1].cncZ) > 0.2
+                                        ? `${sp.stockScrews[0].cncZ.toFixed(0)}/${sp.stockScrews[1].cncZ.toFixed(0)}`
+                                        : sp.stockScrews[0].cncZ.toFixed(1)}
+                                    </span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className={`grid grid-cols-3 gap-1 ${isLocked ? "opacity-60" : ""}`}>
                     <label className="space-y-0.5">

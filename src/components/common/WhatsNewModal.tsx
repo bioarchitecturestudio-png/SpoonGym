@@ -83,7 +83,7 @@ const RELEASES = [
     items: [
       "Ultra-transparent movable, collapsible Action History Tree with tint presets, frame toggle, and saved position.",
       "3D architectural leader annotations showing volume, mass, surface area, stock waste, bowl mL, and custom pins.",
-      "Animated differential growth playback with steps, density, growth rate, and expansion-zone targeting.",
+      "Seeded parallel wave & topographic contour-iso line texture patterning.",
       "Dedicated Remesh tab with uniform, curvature-adaptive, and volume-preserving Taubin fairing modes.",
     ],
   },

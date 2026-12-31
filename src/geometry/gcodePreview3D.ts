@@ -10,6 +10,9 @@ import {
   GcodeCollisionReport,
   getStockClampBoxes,
 } from "../analysis/gcodeVerificationEngine";
+import { CustomStockItem } from "../types/design";
+import { buildBranchBilletSilhouetteGroup } from "./branchBillet3D";
+import { buildClampScrewZonesGroup } from "./clampScrewZones3D";
 
 export type GcodeColorMode = "pass" | "quality" | "feed" | "depth";
 
@@ -37,6 +40,7 @@ export interface GcodePreviewHandles {
   cutHaloMat: THREE.MeshBasicMaterial;
   datumGroup: THREE.Group;
   clampsGroup: THREE.Group;
+  flipJigGroup: THREE.Group;
   clampMats: THREE.MeshStandardMaterial[];
   baseClampColor: number;
   collisionGroup: THREE.Group;
@@ -233,26 +237,29 @@ function countSegmentsUpTo(moveIndices: number[], activeIndex: number): number {
 }
 
 /**
- * Builds 4 low-profile anodized CNC corner hold-down L-clamps around the stock perimeter.
+ * Builds 4 anodized CNC corner hold-down clamps matching the exact AABBs in getStockClampBoxes.
  */
 function createStockFixtureClamps(
   bounds: GcodeProgram["stockBounds"],
   isLightStage: boolean,
-  isWarmMineral: boolean
+  isWarmMineral: boolean,
+  clampStyle: GcodeProgram["clampStyle"] = "corner_l"
 ): { clamps: THREE.Group; clampMats: THREE.MeshStandardMaterial[]; baseClampColor: number } {
   const clamps = new THREE.Group();
   clamps.name = "gcode_fixture_clamps";
 
   const baseClampColor = isWarmMineral ? 0x4b413c : isLightStage ? 0x334155 : 0x64748b;
+  const clampMats: THREE.MeshStandardMaterial[] = [];
+
+  if (clampStyle === "none" || clampStyle === "vacuum") {
+    return { clamps, clampMats, baseClampColor };
+  }
+
   const boltMat = new THREE.MeshStandardMaterial({
     color: 0xd4a46a,
     roughness: 0.28,
     metalness: 0.88,
   });
-
-  const barGeo = new THREE.BoxGeometry(16, 4.2, 7.5);
-  const footGeo = new THREE.BoxGeometry(7.5, Math.max(8, bounds.topY - bounds.bottomY + 4), 7.5);
-  const boltGeo = new THREE.CylinderGeometry(2.1, 2.1, 3.2, 12);
 
   const corners: Array<[number, number, number]> = [
     [bounds.minX, bounds.minZ, -1],
@@ -260,13 +267,46 @@ function createStockFixtureClamps(
     [bounds.minX, bounds.maxZ, 1],
     [bounds.maxX, bounds.maxZ, 1],
   ];
+  const centerX = (bounds.minX + bounds.maxX) * 0.5;
 
-  const clampMats: THREE.MeshStandardMaterial[] = [];
-  const yTop = bounds.topY + 2.1;
+  if (clampStyle === "low_profile") {
+    const lowGeo = new THREE.BoxGeometry(11, 3.2, 6.4);
+    const boltGeo = new THREE.CylinderGeometry(1.7, 1.7, 2.2, 12);
+    for (let i = 0; i < corners.length; i++) {
+      const [cx, cz, zSign] = corners[i];
+      const xSign = cx < centerX ? -1 : 1;
+      const mat = new THREE.MeshStandardMaterial({
+        color: baseClampColor,
+        roughness: 0.36,
+        metalness: 0.78,
+      });
+      clampMats.push(mat);
+
+      const grp = new THREE.Group();
+      grp.name = `gcode_clamp_${i}`;
+      grp.position.set(cx + xSign * 1.5, bounds.bottomY + 1.6, cz + zSign * 1.5);
+
+      const toe = new THREE.Mesh(lowGeo, mat);
+      grp.add(toe);
+
+      const bolt = new THREE.Mesh(boltGeo, boltMat);
+      bolt.position.set(xSign * 2.2, 2.3, 0);
+      grp.add(bolt);
+
+      clamps.add(grp);
+    }
+    return { clamps, clampMats, baseClampColor };
+  }
+
+  const barGeo = new THREE.BoxGeometry(16, 4.2, 7.5);
   const footH = Math.max(8, bounds.topY - bounds.bottomY + 4);
+  const footGeo = new THREE.BoxGeometry(7.5, footH, 7.5);
+  const boltGeo = new THREE.CylinderGeometry(2.1, 2.1, 3.2, 12);
+
+  const yTop = bounds.topY + 2.1;
   for (let i = 0; i < corners.length; i++) {
     const [cx, cz, zSign] = corners[i];
-    const xSign = cx < (bounds.minX + bounds.maxX) * 0.5 ? -1 : 1;
+    const xSign = cx < centerX ? -1 : 1;
     const mat = new THREE.MeshStandardMaterial({
       color: baseClampColor,
       roughness: 0.36,
@@ -296,6 +336,211 @@ function createStockFixtureClamps(
 }
 
 /**
+ * Builds the 3D A/B Flip-in-Place registration jig matching Pass 0 index pins:
+ * spoilboard sub-plate, fixed rear datum fence, left X-stop, birch/brass dowel pins,
+ * centerline flip axis, and a subtle 180° flip arrow arc.
+ */
+function createFlipJig3DGroup(
+  program: GcodeProgram,
+  isLightStage: boolean,
+  isWarmMineral: boolean
+): THREE.Group {
+  const jig = new THREE.Group();
+  jig.name = "gcode_ab_flip_jig";
+
+  const pins = program.indexPins;
+  if (!pins || !pins.flipInPlace) {
+    jig.visible = false;
+    return jig;
+  }
+
+  const b = program.stockBounds;
+  const isSeqB = program.sequence === "B";
+  const stockW = Math.max(40, b.maxX - b.minX);
+  const stockD = Math.max(24, b.maxZ - b.minZ);
+  const stockH = Math.max(12, b.topY - b.bottomY);
+  const cx = (b.minX + b.maxX) * 0.5;
+  const cz = (b.minZ + b.maxZ) * 0.5;
+
+  // Mount spoilboard base on the table/machine side of the stock so the spindle never clips through it
+  const plateThick = 5.5;
+  const fenceH = Math.min(18, Math.max(11, stockH * 0.52));
+  const fenceThick = 8.5;
+  const stopW = 8.5;
+  const marginX = 18;
+  const marginZ = 14;
+  const baseW = stockW + marginX * 2;
+  const baseD = stockD + marginZ + fenceThick + 6;
+  const baseCenterZ = cz - (fenceThick * 0.5 + 1);
+  const baseY = isSeqB ? b.topY + plateThick * 0.5 + 0.35 : b.bottomY - plateThick * 0.5 - 0.35;
+  const dirTowardStock = isSeqB ? -1 : 1;
+
+  const mdfMat = new THREE.MeshStandardMaterial({
+    color: isWarmMineral ? 0xb49674 : isLightStage ? 0xcab08d : 0x5c4632,
+    roughness: 0.9,
+    metalness: 0.02,
+    transparent: true,
+    opacity: isLightStage ? 0.58 : 0.44,
+  });
+  const fenceMat = new THREE.MeshStandardMaterial({
+    color: isWarmMineral ? 0xc68a3d : 0xd99b26,
+    roughness: 0.58,
+    metalness: 0.14,
+    transparent: true,
+    opacity: isLightStage ? 0.82 : 0.78,
+  });
+  const stopMat = new THREE.MeshStandardMaterial({
+    color: isWarmMineral ? 0x2c6e6a : 0x0ea5e9,
+    roughness: 0.5,
+    metalness: 0.25,
+    transparent: true,
+    opacity: isLightStage ? 0.76 : 0.68,
+  });
+  const dowelMat = new THREE.MeshStandardMaterial({
+    color: 0xe6c38d,
+    roughness: 0.45,
+    metalness: 0.22,
+  });
+  const boltMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a46a,
+    roughness: 0.28,
+    metalness: 0.88,
+  });
+  const edgeMat = new THREE.LineBasicMaterial({
+    color: isLightStage ? 0x4b3d33 : 0x94a3b8,
+    transparent: true,
+    opacity: 0.45,
+  });
+  const fenceEdgeMat = new THREE.LineBasicMaterial({
+    color: 0xfde68a,
+    transparent: true,
+    opacity: 0.68,
+  });
+
+  // 1. Spoilboard sub-plate
+  const plateGeo = new THREE.BoxGeometry(baseW, plateThick, baseD);
+  const plateMesh = new THREE.Mesh(plateGeo, mdfMat);
+  plateMesh.position.set(cx, baseY, baseCenterZ);
+  plateMesh.receiveShadow = true;
+  jig.add(plateMesh);
+  const plateEdges = new THREE.LineSegments(new THREE.EdgesGeometry(plateGeo), edgeMat);
+  plateEdges.position.copy(plateMesh.position);
+  jig.add(plateEdges);
+
+  // 2. Fixed Rear Reference Fence (does NOT move between Position A & Position B)
+  const fenceW = stockW + stopW + 18;
+  const fenceZ = b.minZ - fenceThick * 0.5 - 0.6;
+  const fenceY = baseY + dirTowardStock * (plateThick * 0.5 + fenceH * 0.5);
+  const fenceGeo = new THREE.BoxGeometry(fenceW, fenceH, fenceThick);
+  const fenceMesh = new THREE.Mesh(fenceGeo, fenceMat);
+  fenceMesh.position.set(cx - stopW * 0.35, fenceY, fenceZ);
+  jig.add(fenceMesh);
+  const fenceEdges = new THREE.LineSegments(new THREE.EdgesGeometry(fenceGeo), fenceEdgeMat);
+  fenceEdges.position.copy(fenceMesh.position);
+  jig.add(fenceEdges);
+
+  // Brass hold-down bolts along rear fence
+  const boltGeo = new THREE.CylinderGeometry(2.1, 2.1, 2.6, 12);
+  const boltY = fenceY + dirTowardStock * (fenceH * 0.5 + 1.1);
+  for (const frac of [-0.36, 0, 0.36]) {
+    const bolt = new THREE.Mesh(boltGeo, boltMat);
+    bolt.position.set(cx + frac * (fenceW * 0.85), boltY, fenceZ);
+    jig.add(bolt);
+  }
+
+  // 3. Left Datum X-Stop Block (lines up with G54 X0 corner)
+  const stopD = stockD * 0.62;
+  const stopH = fenceH * 0.82;
+  const stopX = b.minX - stopW * 0.5 - 0.6;
+  const stopY = baseY + dirTowardStock * (plateThick * 0.5 + stopH * 0.5);
+  const stopZ = b.minZ + stopD * 0.5 + 1.5;
+  const stopGeo = new THREE.BoxGeometry(stopW, stopH, stopD);
+  const stopMesh = new THREE.Mesh(stopGeo, stopMat);
+  stopMesh.position.set(stopX, stopY, stopZ);
+  jig.add(stopMesh);
+
+  // Subtle cyan notch marking exact rear-left G54 corner stop
+  const cornerBolt = new THREE.Mesh(boltGeo, boltMat);
+  cornerBolt.position.set(stopX, stopY + dirTowardStock * (stopH * 0.5 + 1.0), b.minZ + 8);
+  jig.add(cornerBolt);
+
+  // 4. Centerline A/B Registration Dowel Pins at exact Pass 0 coordinates
+  if (pins.includePins) {
+    const pinR = Math.max(1.5, pins.diaMm * 0.5);
+    const pinH = stockH + plateThick + 6;
+    const pinGeo = new THREE.CylinderGeometry(pinR, pinR, pinH, 20);
+    const collarGeo = new THREE.TorusGeometry(pinR + 1.6, 0.65, 8, 20);
+    collarGeo.rotateX(Math.PI / 2);
+    const collarMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const pinCenterY = (b.topY + b.bottomY) * 0.5 + dirTowardStock * -0.5;
+    const capSurfaceY = isSeqB ? b.bottomY - 0.6 : b.topY + 0.6;
+
+    for (const px of [pins.leftX, pins.rightX]) {
+      const dowel = new THREE.Mesh(pinGeo, dowelMat);
+      dowel.name = "gcode_ab_dowel_pin";
+      dowel.position.set(px, pinCenterY, 0);
+      jig.add(dowel);
+
+      const collar = new THREE.Mesh(collarGeo, collarMat);
+      collar.position.set(px, capSurfaceY, 0);
+      collar.renderOrder = 12;
+      jig.add(collar);
+    }
+  }
+
+  // 5. Dashed Cyan Centerline Flip Axis + Subtle 180° Flip Arrow Arc
+  const axisY = isSeqB ? b.bottomY - 1.2 : b.topY + 1.2;
+  const axisPts: number[] =
+    pins.flipAxis === "x"
+      ? [b.minX - 16, axisY, 0, b.maxX + 16, axisY, 0]
+      : [cx, axisY, b.minZ - 14, cx, axisY, b.maxZ + 14];
+  const axisGeo = new THREE.BufferGeometry();
+  axisGeo.setAttribute("position", new THREE.Float32BufferAttribute(axisPts, 3));
+  const axisMat = new THREE.LineDashedMaterial({
+    color: 0x22d3ee,
+    dashSize: 5,
+    gapSize: 3.5,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const axisLine = new THREE.Line(axisGeo, axisMat);
+  axisLine.computeLineDistances();
+  axisLine.renderOrder = 12;
+  jig.add(axisLine);
+
+  // Curved 180° flip arc indicator on outer edge
+  const arcR = 9.5;
+  const arcGeo = new THREE.TorusGeometry(arcR, 0.72, 8, 20, Math.PI * 1.15);
+  const arcMat = new THREE.MeshBasicMaterial({
+    color: isSeqB ? 0x38bdf8 : 0xfbbf24,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+  const arrowConeGeo = new THREE.ConeGeometry(2.1, 4.6, 10);
+  const arrowTip = new THREE.Mesh(arrowConeGeo, arcMat);
+  if (pins.flipAxis === "x") {
+    arcMesh.rotation.y = Math.PI / 2;
+    arcMesh.rotation.x = -Math.PI * 0.1;
+    arcMesh.position.set(b.maxX + 15, (b.topY + b.bottomY) * 0.5, 0);
+    arrowTip.position.set(b.maxX + 15, (b.topY + b.bottomY) * 0.5 + arcR * 0.92, -3.2);
+    arrowTip.rotation.x = -Math.PI * 0.5;
+  } else {
+    arcMesh.position.set(cx, (b.topY + b.bottomY) * 0.5, b.maxZ + 14);
+    arrowTip.position.set(cx - arcR * 0.92, (b.topY + b.bottomY) * 0.5 + 3.0, b.maxZ + 14);
+    arrowTip.rotation.z = Math.PI * 0.18;
+  }
+  jig.add(arcMesh);
+  jig.add(arrowTip);
+
+  return jig;
+}
+
+/**
  * Builds the complete interactive 3-axis G-code preview overlay with quality colorization,
  * multi-part spindle head, Z-drop depth hairline, G54 datum crosshair, and fixture clamps.
  */
@@ -304,7 +549,9 @@ export function createGcodePreview3DGroup(
   toolType: CncToolType,
   isLightStage: boolean,
   isWarmMineral: boolean,
-  colorMode: GcodeColorMode = "pass"
+  colorMode: GcodeColorMode = "pass",
+  branchScan?: CustomStockItem["branchScan"],
+  clampConfig?: CustomStockItem["clampConfig"]
 ): GcodePreviewHandles {
   const palette = getGcodePalette(isLightStage, isWarmMineral);
   const useVertexColors = colorMode !== "pass";
@@ -619,13 +866,55 @@ export function createGcodePreview3DGroup(
     group.add(tabGroup);
   }
 
-  // --- Anodized Corner Hold-Down Fixture Clamps ---
+  // --- Anodized Corner Hold-Down Fixture Clamps (hidden when 12/18mm plywood L-clamps replace them) ---
   const { clamps: clampsGroup, clampMats, baseClampColor } = createStockFixtureClamps(
     program.stockBounds,
     isLightStage,
-    isWarmMineral
+    isWarmMineral,
+    clampConfig ? "none" : program.clampStyle
   );
   group.add(clampsGroup);
+
+  // --- Visual 3D A/B Flip Jig (spoilboard plate, fixed rear fence, left datum stop, exact dowel pins) ---
+  const flipJigGroup = createFlipJig3DGroup(program, isLightStage, isWarmMineral);
+  group.add(flipJigGroup);
+
+  // --- Semi-transparent scanned branch billet silhouette overlay & fit alert rings ---
+  if (branchScan) {
+    const sb = program.stockBounds;
+    const branchOverlay = buildBranchBilletSilhouetteGroup(
+      branchScan,
+      Math.max(80, sb.maxX - sb.minX),
+      Math.max(18, sb.topY - sb.bottomY),
+      isLightStage,
+      true
+    );
+    branchOverlay.position.set(
+      (sb.minX + sb.maxX) * 0.5,
+      (sb.topY + sb.bottomY) * 0.5,
+      (sb.minZ + sb.maxZ) * 0.5
+    );
+    group.add(branchOverlay);
+  }
+
+  // --- 4-Point Plywood L-Clamp Corner Screw Keep-Out Zones & Safe Carving Area ---
+  if (clampConfig) {
+    const sb = program.stockBounds;
+    const screwOverlay = buildClampScrewZonesGroup(
+      Math.max(80, sb.maxX - sb.minX),
+      Math.max(36, sb.maxZ - sb.minZ),
+      Math.max(12, sb.topY - sb.bottomY),
+      clampConfig,
+      true,
+      { showCoordLabels: false, isLightStage }
+    );
+    screwOverlay.position.set(
+      (sb.minX + sb.maxX) * 0.5,
+      sb.bottomY,
+      (sb.minZ + sb.maxZ) * 0.5
+    );
+    group.add(screwOverlay);
+  }
 
   // --- Collision & Gouge Warning Beacons Container ---
   const collisionGroup = new THREE.Group();
@@ -753,6 +1042,7 @@ export function createGcodePreview3DGroup(
     cutHaloMat,
     datumGroup,
     clampsGroup,
+    flipJigGroup,
     clampMats,
     baseClampColor,
     collisionGroup,
@@ -776,7 +1066,8 @@ export function syncGcodeCollisionMarkers(
   handles: GcodePreviewHandles,
   report: GcodeCollisionReport | null,
   showMarkers: boolean,
-  program?: GcodeProgram | null
+  program?: GcodeProgram | null,
+  liveClampState?: { clampId: number; state: "intersect" | "near" } | null
 ): void {
   const cg = handles.collisionGroup;
   const oldGeos = new Set<THREE.BufferGeometry>();
@@ -802,22 +1093,44 @@ export function syncGcodeCollisionMarkers(
     mat.emissiveIntensity = 0;
   });
 
-  if (!report) {
+  if (!report && !liveClampState) {
     cg.visible = false;
     return;
   }
 
   // Highlight colliding clamps immediately
-  for (const cid of report.collidingClampIds) {
-    const mat = handles.clampMats[cid];
+  if (report) {
+    for (const cid of report.collidingClampIds) {
+      const mat = handles.clampMats[cid];
+      if (mat) {
+        mat.color.setHex(0xdc2626);
+        mat.emissive.setHex(0x7f1d1d);
+        mat.emissiveIntensity = 0.55;
+      }
+    }
+  }
+  if (showMarkers && liveClampState) {
+    const mat = handles.clampMats[liveClampState.clampId];
     if (mat) {
-      mat.color.setHex(0xdc2626);
-      mat.emissive.setHex(0x7f1d1d);
-      mat.emissiveIntensity = 0.55;
+      if (liveClampState.state === "intersect") {
+        mat.color.setHex(0xff2e2e);
+        mat.emissive.setHex(0xb91c1c);
+        mat.emissiveIntensity = 0.9;
+      } else {
+        mat.color.setHex(0xf59e0b);
+        mat.emissive.setHex(0x78350f);
+        mat.emissiveIntensity = 0.45;
+      }
     }
   }
 
-  cg.visible = showMarkers && report.events.length > 0;
+  if (!report) {
+    cg.visible = false;
+    return;
+  }
+
+  const hasBoxes = report.clampBoxes.length > 0 || report.screwZoneBoxes.length > 0;
+  cg.visible = showMarkers && (report.events.length > 0 || hasBoxes);
   if (!cg.visible) return;
 
   const diamondGeo = new THREE.OctahedronGeometry(2.6, 0);
@@ -828,6 +1141,13 @@ export function syncGcodeCollisionMarkers(
     color: 0xef4444,
     transparent: true,
     opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const screwErrMat = new THREE.MeshBasicMaterial({
+    color: 0xff0022,
+    transparent: true,
+    opacity: 0.98,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -842,7 +1162,12 @@ export function syncGcodeCollisionMarkers(
   const cap = Math.min(report.events.length, 48);
   for (let i = 0; i < cap; i++) {
     const ev = report.events[i];
-    const mat = ev.severity === "error" ? errMat : warnMat;
+    const mat =
+      ev.kind === "screw" || ev.kind === "bowl_screw"
+        ? screwErrMat
+        : ev.severity === "error"
+        ? errMat
+        : warnMat;
     const beacon = new THREE.Mesh(diamondGeo, mat);
     beacon.position.set(ev.x, ev.y, ev.z);
     beacon.renderOrder = 16;
@@ -854,38 +1179,120 @@ export function syncGcodeCollisionMarkers(
     cg.add(ring);
   }
 
-  // Render exact red keep-out boundary cages around intersected clamp boxes
-  if (program && report.collidingClampIds.length > 0) {
-    const boxes = getStockClampBoxes(program.stockBounds, program.clampStyle ?? "corner_l");
-    const hitSet = new Set(report.collidingClampIds);
-    const zoneMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-    });
-    const edgeMat = new THREE.LineBasicMaterial({
-      color: 0xff4d4d,
-      transparent: true,
-      opacity: 0.9,
-    });
-    for (const box of boxes) {
-      if (!hitSet.has(box.id)) continue;
-      const sx = box.maxX - box.minX;
-      const sy = box.maxY - box.minY;
-      const sz = box.maxZ - box.minZ;
-      const cx = (box.minX + box.maxX) * 0.5;
-      const cy = (box.minY + box.maxY) * 0.5;
-      const cz = (box.minZ + box.maxZ) * 0.5;
-      const geo = new THREE.BoxGeometry(sx, sy, sz);
-      const fill = new THREE.Mesh(geo, zoneMat);
+  // Render exact calculated bounding boxes for all 4 corner L-clamps (amber clear / bright red hit)
+  const clampBoxes =
+    report.clampBoxes.length > 0
+      ? report.clampBoxes
+      : program
+      ? getStockClampBoxes(program.stockBounds, program.clampStyle ?? "corner_l")
+      : [];
+  const clampHitSet = new Set(report.collidingClampIds);
+  const clampFillHitMat = new THREE.MeshBasicMaterial({
+    color: 0xff1122,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const clampEdgeHitMat = new THREE.LineBasicMaterial({
+    color: 0xff2222,
+    transparent: true,
+    opacity: 1.0,
+  });
+  const clampEdgeClearMat = new THREE.LineBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.36,
+  });
+
+  for (const box of clampBoxes) {
+    const sx = Math.max(0.5, box.maxX - box.minX);
+    const sy = Math.max(0.5, box.maxY - box.minY);
+    const sz = Math.max(0.5, box.maxZ - box.minZ);
+    const cx = (box.minX + box.maxX) * 0.5;
+    const cy = (box.minY + box.maxY) * 0.5;
+    const cz = (box.minZ + box.maxZ) * 0.5;
+    const geo = new THREE.BoxGeometry(sx, sy, sz);
+    const isHit = clampHitSet.has(box.id);
+    if (isHit) {
+      const fill = new THREE.Mesh(geo, clampFillHitMat);
       fill.position.set(cx, cy, cz);
       fill.renderOrder = 14;
       cg.add(fill);
-      const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
+    }
+    const wire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      isHit ? clampEdgeHitMat : clampEdgeClearMat
+    );
+    wire.position.set(cx, cy, cz);
+    wire.renderOrder = 15;
+    cg.add(wire);
+    if (!isHit) geo.dispose();
+  }
+
+  // Highlight screw placement zones: subtle outline when clear, vivid bright red cage + top X-cross when hit
+  if (report.screwZoneBoxes.length > 0) {
+    const screwHitSet = new Set(report.collidingScrewIds);
+    const screwFillMat = new THREE.MeshBasicMaterial({
+      color: 0xff0000,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const screwEdgeHitMat = new THREE.LineBasicMaterial({
+      color: 0xff1a1a,
+      transparent: true,
+      opacity: 1.0,
+    });
+    const screwCrossHitMat = new THREE.LineBasicMaterial({
+      color: 0xff2a2a,
+      transparent: true,
+      opacity: 1.0,
+      depthWrite: false,
+    });
+    const screwEdgeClearMat = new THREE.LineBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.22,
+    });
+    for (const sBox of report.screwZoneBoxes) {
+      const isHit = screwHitSet.has(sBox.id);
+      const sx = Math.max(0.5, sBox.maxX - sBox.minX);
+      const sy = Math.max(0.5, sBox.maxY - sBox.minY);
+      const sz = Math.max(0.5, sBox.maxZ - sBox.minZ);
+      const cx = (sBox.minX + sBox.maxX) * 0.5;
+      const cy = (sBox.minY + sBox.maxY) * 0.5;
+      const cz = (sBox.minZ + sBox.maxZ) * 0.5;
+      const geo = new THREE.BoxGeometry(sx, sy, sz);
+      if (isHit) {
+        const fill = new THREE.Mesh(geo, screwFillMat);
+        fill.position.set(cx, cy, cz);
+        fill.renderOrder = 14;
+        cg.add(fill);
+
+        // Bright red top X-cross warning marker above colliding screw zone
+        const topY = sBox.maxY + 0.95;
+        const hx = sx * 0.48;
+        const hz = sz * 0.48;
+        const crossGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(cx - hx, topY, cz - hz),
+          new THREE.Vector3(cx + hx, topY, cz + hz),
+          new THREE.Vector3(cx - hx, topY, cz + hz),
+          new THREE.Vector3(cx + hx, topY, cz - hz),
+        ]);
+        const cross = new THREE.LineSegments(crossGeo, screwCrossHitMat);
+        cross.renderOrder = 17;
+        cg.add(cross);
+      }
+      const wire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        isHit ? screwEdgeHitMat : screwEdgeClearMat
+      );
       wire.position.set(cx, cy, cz);
-      wire.renderOrder = 15;
+      wire.renderOrder = isHit ? 16 : 12;
       cg.add(wire);
+      if (!isHit) geo.dispose();
     }
   }
 }
@@ -1030,8 +1437,11 @@ export function updateGcodePreviewProgress(
     handles.layerPlaneGroup.visible = false;
   }
 
-  // Fixture clamps visibility
+  // Fixture clamps & A/B flip jig visibility
   handles.clampsGroup.visible = visibility.clamps;
+  handles.flipJigGroup.visible =
+    Boolean(program.indexPins?.flipInPlace) &&
+    (visibility.flipJig ?? visibility.clamps);
 
   // Move spindle head directly to active move endpoint
   const move = program.moves[clampedIdx];

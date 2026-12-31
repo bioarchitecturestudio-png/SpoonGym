@@ -165,17 +165,9 @@ export interface SpoonConcavityDefinition {
 export type SurfacePatternMode =
   | "none"
   | "parallel"
-  | "differential_growth"
   | "contour_iso"
   | "hybrid";
 export type SurfacePatternZone = "bowl" | "handle" | "full";
-export type GrowthExpansionZone =
-  | "auto"
-  | "bowl_center"
-  | "bowl_rim"
-  | "neck_bridge"
-  | "handle_spine"
-  | "dual_island";
 export type RemeshMode = "uniform" | "adaptive" | "smooth_subdiv";
 export type EdgeProfileMode = "smooth" | "fillet" | "chamfer";
 export type CncTabStyle = "rectangular" | "ramped_3d";
@@ -194,12 +186,6 @@ export interface SurfacePatternConfig {
   parallelAngleDeg: number;
   parallelWaveAmpMm: number;
   parallelWaveFreq: number;
-  growthIterations: number;
-  growthDensity: number;
-  growthRepulsionMm: number;
-  growthRate?: number; // 0.4..1.8 step expansion multiplier
-  growthMaxSteps?: number; // 16..60 max animation step target
-  growthExpansionZone?: GrowthExpansionZone;
   isoRingCount?: number;
   edgeInsetMm?: number;
   visualStyle?: PatternVisualStyle;
@@ -441,7 +427,32 @@ export interface CustomStockItem {
   locked?: boolean;
   originCode?: WorkOffsetOrigin;
   clampStyle: TableClampStyle;
+  clampConfig?: {
+    plywoodThicknessMm: 12 | 18;
+    screwInsetMm: number;
+    screwDepthMm: number;
+    includeGusset: boolean;
+    cylindricalBark: boolean;
+    showHoleCoords?: boolean;
+  };
   machining?: StockMachiningProfile;
+  branchScan?: {
+    source: "parametric" | "stl" | "obj";
+    fileName?: string;
+    startDiaMm: number;
+    midDiaMm?: number;
+    endDiaMm: number;
+    bowMm: number;
+    barkFlatMm: number;
+    spoonOffsetXMm?: number;
+    spoonOffsetZMm?: number;
+    spoonRotDeg?: number;
+    volumeCm3: number;
+    surfaceAreaCm2: number;
+    fitOk: boolean;
+    minMarginMm: number;
+    wastePct: number;
+  };
 }
 
 export interface CustomTableTool {

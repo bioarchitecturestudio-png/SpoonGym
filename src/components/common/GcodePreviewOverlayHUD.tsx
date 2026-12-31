@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
   downloadGcodeFile,
+  GcodeClearanceWarningContext,
   GcodeFinishStrategy,
   GcodeMove,
   GcodeOriginMode,
@@ -36,6 +37,7 @@ import {
   GcodeQualityGrade,
   GcodeSequence,
   getPostProcessorExtension,
+  injectClearanceWarningsIntoGcode,
 } from "../../analysis/gcodeToolpathEngine";
 import {
   CuttingSimStats,
@@ -43,6 +45,7 @@ import {
 } from "../../geometry/cncCuttingSim3D";
 import { GcodeColorMode } from "../../geometry/gcodePreview3D";
 import { WoodFeedSafetyReport } from "../../analysis/woodFeedSafety";
+import { useLanguage } from "../../state/useLanguage";
 
 interface GcodePreviewOverlayHUDProps {
   program: GcodeProgram;
@@ -103,11 +106,13 @@ interface GcodePreviewOverlayHUDProps {
   collisionCount: number;
   collisionErrorCount: number;
   clampHitCount?: number;
+  collisionReport?: GcodeClearanceWarningContext | null;
   visibleStockCount?: number;
   onAutoAvoidClamps?: () => void;
   woodFeedSafety?: WoodFeedSafetyReport;
   onAutoTuneFeeds?: (recommendedRpm: number, recommendedFeedMmMin: number) => void;
   onExportBatch?: () => void;
+  onOpenPrecisionLab?: (tab?: "cam" | "scanner" | "clamps") => void;
   onRequestExport?: (proceed: () => void) => void;
   onClose: () => void;
 }
@@ -185,14 +190,18 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
   collisionCount,
   collisionErrorCount,
   clampHitCount = 0,
+  collisionReport,
   visibleStockCount = 1,
   onAutoAvoidClamps,
   woodFeedSafety,
   onAutoTuneFeeds,
   onExportBatch,
+  onOpenPrecisionLab,
   onRequestExport,
   onClose,
 }) => {
+  const { language } = useLanguage();
+  const isEs = language === "es";
   const [showCode, setShowCode] = useState(false);
   const [codeFilter, setCodeFilter] = useState<"all" | GcodePassType>("all");
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -267,7 +276,14 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
 
   const handleCopyGcode = async () => {
     try {
-      await navigator.clipboard.writeText(program.gcodeText);
+      const effClearance = collisionReport ?? program.clearanceAudit ?? null;
+      const text = effClearance
+        ? injectClearanceWarningsIntoGcode(program.gcodeText, program.postProcessor, effClearance, {
+            stockBounds: program.stockBounds,
+            originMode: program.originMode,
+          })
+        : program.gcodeText;
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -452,7 +468,7 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
           </button>
           <button
             onClick={() => {
-              const doExport = () => downloadGcodeFile(program, projectName);
+              const doExport = () => downloadGcodeFile(program, projectName, collisionReport);
               if (onRequestExport) onRequestExport(doExport);
               else doExport();
             }}
@@ -462,6 +478,20 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
             <FileDown className="w-3 h-3" />
             <span className="hidden md:inline">{exportExt}</span>
           </button>
+          {onOpenPrecisionLab && (
+            <button
+              onClick={() => onOpenPrecisionLab("cam")}
+              className={`px-1.5 py-1 rounded border text-[9px] font-bold uppercase flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                isLightStage
+                  ? "bg-amber-600/12 border-amber-700/25 text-amber-900 hover:bg-amber-600/22"
+                  : "bg-amber-500/18 border-amber-400/45 text-amber-200 hover:bg-amber-500/28"
+              }`}
+              title="Open Mach3 Multi-Op Tooling, Tolerances, 3D Stock Scanner & Plywood Clamp Generator"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span className="hidden lg:inline">{isEs ? "Lab Mach3" : "Mach3 Lab"}</span>
+            </button>
+          )}
           {onExportBatch && (
             <button
               onClick={onExportBatch}
@@ -469,7 +499,7 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
               title={`Open Batch G54–G59 G-code export modal (${visibleStockCount} visible stock${visibleStockCount === 1 ? "" : "s"})`}
             >
               <Layers className="w-3 h-3" />
-              <span className="hidden lg:inline">Batch({visibleStockCount})</span>
+              <span className="hidden lg:inline">{isEs ? `Lote(${visibleStockCount})` : `Batch(${visibleStockCount})`}</span>
             </button>
           )}
           <button
@@ -787,11 +817,11 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
       <div className={`px-2.5 pb-1.5 pt-1 border-t ${hairline} space-y-1.5`}>
         <div className="relative flex flex-col gap-0.5">
           <div className="flex h-2 w-full rounded-sm overflow-hidden">
-            {program.passSpans.map((sp) => {
+            {program.passSpans.map((sp, idx) => {
               const wPct = ((sp.moveCount || 1) / totalMoves) * 100;
               return (
                 <button
-                  key={sp.pass}
+                  key={`${sp.pass}-${sp.startIndex}-${idx}`}
                   type="button"
                   onClick={() => onSeek(sp.startIndex)}
                   style={{
@@ -833,19 +863,22 @@ export const GcodePreviewOverlayHUD: React.FC<GcodePreviewOverlayHUDProps> = ({
                 { key: "semi", label: "Semi", dot: PASS_COLORS.semi },
                 {
                   key: "finish",
-                  label: "Finish",
+                  label: isEs ? "Acab" : "Finish",
                   dot: isLightStage ? (isWarmMineral ? "#3b312d" : "#0f172a") : "#f8fafc",
                 },
-                { key: "cutout", label: "Cut", dot: PASS_COLORS.cutout },
-                { key: "hole", label: "Hole", dot: PASS_COLORS.hole },
-                { key: "carve", label: "Carve", dot: PASS_COLORS.carve },
+                { key: "cutout", label: isEs ? "Corte" : "Cut", dot: PASS_COLORS.cutout },
+                { key: "hole", label: isEs ? "Orif" : "Hole", dot: PASS_COLORS.hole },
+                { key: "carve", label: isEs ? "Grab" : "Carve", dot: PASS_COLORS.carve },
                 { key: "rapids", label: "G0", dot: "#b97a6c" },
-                { key: "spindle", label: "Head", dot: "#64748b" },
-                { key: "clamps", label: "Clamps", dot: "#d4a46a" },
+                { key: "spindle", label: isEs ? "Hus" : "Head", dot: "#64748b" },
+                { key: "clamps", label: isEs ? "Prens" : "Clamps", dot: "#d4a46a" },
+                ...(program.indexPins?.flipInPlace
+                  ? [{ key: "flipJig" as keyof GcodePassVisibility, label: isEs ? "Guía A/B" : "Flip Jig", dot: "#22d3ee" }]
+                  : []),
                 { key: "zDrop", label: "Z-Drop", dot: "#38bdf8" },
               ] as Array<{ key: keyof GcodePassVisibility; label: string; dot: string }>
             ).map((item) => {
-              const on = visibility[item.key];
+              const on = item.key === "flipJig" ? (visibility.flipJig ?? visibility.clamps) : visibility[item.key];
               return (
                 <button
                   key={item.key}

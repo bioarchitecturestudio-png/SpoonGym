@@ -30,6 +30,8 @@ import {
   Layers,
   History,
   BookOpen,
+  Activity,
+  Cpu,
 } from "lucide-react";
 
 interface BubbleMenuBarProps {
@@ -80,6 +82,7 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
     setPremiumModalOpen,
     setTutorialModalOpen,
     togglePressureAnalysis,
+    requestPipelineJump,
   } = useDesignStore();
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -111,39 +114,52 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
 
   const navTabs = [
     {
-      id: "tab-project",
-      label: language === "es" ? "01 Proyecto" : "01 Project",
-      icon: FolderOpen,
+      id: "tab-stock",
+      label: language === "es" ? "01 Stock" : "01 Stock",
+      title: language === "es" ? "Material, ramas con corteza y prensas en L (12/18 mm)" : "Stock, bark branches & 12/18 mm corner L-clamps",
+      icon: Layers,
       active: false,
-      onClick: () => setPresetModalOpen(true),
+      onClick: () => requestPipelineJump("stock"),
     },
     {
       id: "tab-vector",
-      label: language === "es" ? "02 Vector 2D" : "02 Vector",
+      label: language === "es" ? "02 Vector" : "02 Vector",
+      title: language === "es" ? "Perfil 2D superior y frontal sincronizado 1:1 con 3D" : "2D Top & Front Bézier vectors synced 1:1 with 3D",
       icon: PenTool,
       active: viewMode === "top" || viewMode === "front",
       onClick: () => setViewMode(viewMode === "top" ? "front" : "top"),
     },
     {
       id: "tab-sculpt",
-      label: language === "es" ? "03 3D Sculpt" : "03 3D Sculpt",
+      label: language === "es" ? "03 Sculpt" : "03 Sculpt",
+      title: language === "es" ? "Escultura 3D Quad Catmull-Clark y texturas de líneas" : "3D quad sculpt, planes & line texture patterning",
       icon: Box,
       active: viewMode === "2.5d",
-      onClick: () => setViewMode("2.5d"),
+      onClick: () => requestPipelineJump("sculpt"),
     },
     {
-      id: "tab-assistant",
-      label: language === "es" ? "04 Asistente" : "04 Assistant",
-      icon: GitBranch,
+      id: "tab-sim",
+      label: language === "es" ? "04 Sim" : "04 Sim",
+      title: language === "es" ? "Simulación de esfuerzo, veta y optimización de material" : "Stress FEA, grain angle & material optimization",
+      icon: Activity,
       active: false,
-      onClick: () => setAssistantModalOpen(true),
+      onClick: () => requestPipelineJump("sim"),
     },
     {
-      id: "tab-pdf",
-      label: language === "es" ? "05 PDF / CNC" : "05 PDF / CNC",
+      id: "tab-cam",
+      label: language === "es" ? "05 CAM" : "05 CAM",
+      title: language === "es" ? "Mach3 CAM, colisión con tornillos y G-code .tap" : "Mach3 CAM, screw collision checks & .tap G-code",
+      icon: Cpu,
+      active: false,
+      onClick: () => requestPipelineJump("cam"),
+    },
+    {
+      id: "tab-export",
+      label: language === "es" ? "06 Export" : "06 Export",
+      title: language === "es" ? "Paquete completo: .stl, 2 diagramas, G-code, PDF y .zip" : "Full export pack: .stl, 2 diagrams, G-code, PDF & .zip",
       icon: FileDown,
       active: false,
-      onClick: () => setPdfModalOpen(true),
+      onClick: () => setExportModalOpen(true),
     },
   ];
 
@@ -153,12 +169,9 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
         id="bubble-workbench-top-bar"
         className="h-11 w-full bg-[#05080F] text-[#F1F5F9] font-mono text-xs border-b border-cyan-500/20 flex items-center justify-between gap-2 px-2.5 select-none z-[9995] relative overflow-hidden"
       >
-        {/* Left: Compact Brand */}
+        {/* Left: Compact Brand (MIT license moved discreetly to footer) */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
           <GoldenRatioLogo variant="badge" />
-          <span className="hidden xl:inline text-[10px] text-emerald-400 tracking-[0.14em] uppercase whitespace-nowrap border-l border-slate-800 pl-2">
-            MIT Open Source
-          </span>
         </div>
 
         {/* Center: Always-Visible Packed Workflow Tabs */}
@@ -243,6 +256,47 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
             <span className="hidden lg:inline">Tree</span>
           </button>
 
+          {/* Always-visible ENG / ESP (México) segmented toggle */}
+          <div
+            id="btn-header-lang-switch"
+            className="flex items-center h-7 rounded border border-slate-800 bg-[#0B101B] overflow-hidden shrink-0"
+            role="group"
+            aria-label={language === "es" ? "Selector de idioma" : "Language selector"}
+          >
+            <button
+              onClick={() => {
+                if (language !== "en") {
+                  bubbleAudio.playClick();
+                  toggleLanguage();
+                }
+              }}
+              className={`h-full px-1.5 text-[10px] font-bold transition-colors ${
+                language === "en"
+                  ? "bg-cyan-500/20 text-cyan-300"
+                  : "text-slate-500 hover:text-slate-200"
+              }`}
+              title="English"
+            >
+              ENG
+            </button>
+            <button
+              onClick={() => {
+                if (language !== "es") {
+                  bubbleAudio.playClick();
+                  toggleLanguage();
+                }
+              }}
+              className={`h-full px-1.5 text-[10px] font-bold transition-colors border-l border-slate-800 ${
+                language === "es"
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "text-slate-500 hover:text-slate-200"
+              }`}
+              title="Español (México)"
+            >
+              ESP
+            </button>
+          </div>
+
           <button
             id="btn-open-system-menu"
             onClick={(e) => {
@@ -255,10 +309,10 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
                 ? "bg-cyan-400 text-slate-950 border-cyan-300"
                 : "bg-[#0B101B] border-slate-700 text-slate-200 hover:border-cyan-400/60"
             }`}
-            title="All Tools & System Menu"
+            title={language === "es" ? "Todas las herramientas y menú" : "All Tools & System Menu"}
           >
             {menuOpen ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">Menu</span>
+            <span className="hidden sm:inline">{language === "es" ? "Menú" : "Menu"}</span>
           </button>
         </div>
 
@@ -283,28 +337,28 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
             className="fixed top-12 right-2.5 z-[99999] w-72 max-h-[82vh] overflow-y-auto bg-[#070B12] border border-cyan-500/35 rounded-xl shadow-2xl p-2 font-mono text-xs space-y-1.5"
           >
             <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-400 border-b border-slate-800">
-              Project &amp; Outputs
+              {language === "es" ? "Proyecto y Salidas" : "Project & Outputs"}
             </div>
-            <MenuBtn icon={FolderOpen} label="Saved Projects Library" onClick={() => { setLibraryModalOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={FileDown} label="Export SVG / DXF / ZIP" onClick={() => { setExportModalOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={History} label="Design History Timeline" onClick={() => { setHistoryModalOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={FileCode} label="Portable Design Log (JSON)" onClick={() => { setDesignLogModalOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={QrCode} label="Fabrication QR Spec Pass" onClick={() => { setSciFiQrOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={LayoutDashboard} label="Data Dashboard & Lab" onClick={() => { setDataDashboardOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={BookOpen} label="Interactive Tutorial" onClick={() => { setTutorialModalOpen(true); setMenuOpen(false); }} />
-            <MenuBtn icon={Layers} label="Toggle Pressure Heatmap" onClick={() => { togglePressureAnalysis(); setMenuOpen(false); }} />
+            <MenuBtn icon={FolderOpen} label={language === "es" ? "Biblioteca de Proyectos" : "Saved Projects Library"} onClick={() => { setLibraryModalOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={FileDown} label={language === "es" ? "Exportar SVG / DXF / ZIP" : "Export SVG / DXF / ZIP"} onClick={() => { setExportModalOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={History} label={language === "es" ? "Historial de Diseño" : "Design History Timeline"} onClick={() => { setHistoryModalOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={FileCode} label={language === "es" ? "Bitácora JSON Portable" : "Portable Design Log (JSON)"} onClick={() => { setDesignLogModalOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={QrCode} label={language === "es" ? "Pase QR de Fabricación" : "Fabrication QR Spec Pass"} onClick={() => { setSciFiQrOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={LayoutDashboard} label={language === "es" ? "Tablero de Datos y Lab" : "Data Dashboard & Lab"} onClick={() => { setDataDashboardOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={BookOpen} label={language === "es" ? "Tutorial Interactivo" : "Interactive Tutorial"} onClick={() => { setTutorialModalOpen(true); setMenuOpen(false); }} />
+            <MenuBtn icon={Layers} label={language === "es" ? "Mapa de Calor de Presión" : "Toggle Pressure Heatmap"} onClick={() => { togglePressureAnalysis(); setMenuOpen(false); }} />
 
             <div className="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-amber-400 border-b border-slate-800">
-              Workspace Panels
+              {language === "es" ? "Paneles de Trabajo" : "Workspace Panels"}
             </div>
             <div className="grid grid-cols-2 gap-1 px-1">
               {[
-                { id: "parameters", label: "Parameters" },
-                { id: "stats", label: "Stats" },
-                { id: "gizmo", label: "Transform" },
-                { id: "coords", label: "Coords" },
-                { id: "pipeline", label: "Architecture" },
-                { id: "sanctuary", label: "Atelier" },
+                { id: "parameters", label: language === "es" ? "Parámetros" : "Parameters" },
+                { id: "stats", label: language === "es" ? "Estadísticas" : "Stats" },
+                { id: "gizmo", label: language === "es" ? "Transformar" : "Transform" },
+                { id: "coords", label: language === "es" ? "Coordenadas" : "Coords" },
+                { id: "pipeline", label: language === "es" ? "Arquitectura" : "Architecture" },
+                { id: "sanctuary", label: language === "es" ? "Taller" : "Atelier" },
               ].map((w) => (
                 <button
                   key={w.id}
@@ -327,7 +381,7 @@ export const AmigaWorkbenchMenuBar: React.FC<BubbleMenuBarProps> = ({
               onClick={() => { onApplyLayout("default"); setMenuOpen(false); }}
               className="w-full px-2.5 py-1.5 rounded bg-[#0B101B] hover:bg-slate-800 border border-slate-800 text-slate-300 text-[10px] font-bold uppercase"
             >
-              Reset Window Layout
+              {language === "es" ? "Restablecer Ventanas" : "Reset Window Layout"}
             </button>
 
             <div className="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-400 border-b border-slate-800">

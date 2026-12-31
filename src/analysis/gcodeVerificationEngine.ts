@@ -12,10 +12,21 @@ import {
 } from "./gcodeToolpathEngine";
 import { CncCalculatorInput } from "./cncMachiningCalculator";
 import { evaluateSpoonSurfaceHeight } from "../geometry/sculptMeshEngine";
-import { DesignParameters, GeometryPath, TableClampStyle } from "../types/design";
+import {
+  CustomStockItem,
+  DesignParameters,
+  GeometryPath,
+  TableClampStyle,
+} from "../types/design";
 import { getWoodStructuralRecord } from "../materials/woodStructuralDataset";
 
-export type GcodeCollisionKind = "clamp" | "floor" | "rapid_strike" | "gouge";
+export type GcodeCollisionKind =
+  | "clamp"
+  | "screw"
+  | "bowl_screw"
+  | "floor"
+  | "rapid_strike"
+  | "gouge";
 export type GcodeCollisionSeverity = "error" | "warning";
 
 export interface StockClampBox {
@@ -42,9 +53,20 @@ export interface GcodeCollisionEvent {
   message: string;
 }
 
+export interface SpoonScrewIntersection {
+  zoneId: number;
+  zoneLabel: string;
+  region: "bowl" | "neck" | "handle";
+  x: number;
+  z: number;
+  penetrationMm: number;
+}
+
 export interface GcodeCollisionReport {
   events: GcodeCollisionEvent[];
   clampHits: number;
+  screwHits: number;
+  bowlScrewHits: number;
   floorHits: number;
   rapidStrikes: number;
   gouges: number;
@@ -52,6 +74,11 @@ export interface GcodeCollisionReport {
   warningCount: number;
   safe: boolean;
   collidingClampIds: number[];
+  collidingScrewIds: number[];
+  clampBoxes: StockClampBox[];
+  screwZoneBoxes: StockClampBox[];
+  spoonScrewIntersections: SpoonScrewIntersection[];
+  minScrewClearanceMm: number | null;
 }
 
 export interface ExternalImportOptions {
@@ -136,6 +163,197 @@ export function getStockClampBoxes(
   });
 }
 
+/**
+ * Single-source-of-truth 3D AABBs for the 4 interlocking plywood L-clamp corner screw keep-out
+ * zones inside the wood stock volume (matches clampScrewZones3D.ts & computeStockScrewZones).
+ */
+export function getCornerScrewZones3D(
+  bounds: GcodeProgram["stockBounds"],
+  clampConfig?: CustomStockItem["clampConfig"]
+): StockClampBox[] {
+  if (!clampConfig) return [];
+  const L = Math.max(80, bounds.maxX - bounds.minX);
+  const W = Math.max(36, bounds.maxZ - bounds.minZ);
+  const inset = Math.max(8, Math.min(L * 0.25, clampConfig.screwInsetMm || 18));
+  const depth = Math.max(8, Math.min(W * 0.35, clampConfig.screwDepthMm || 20));
+  const zoneW = Math.min(inset + 6, L * 0.28);
+  const zoneD = Math.min(Math.max(12, depth * 0.72), W * 0.34);
+
+  const corners: Array<[number, number, string]> = [
+    [-1, -1, "FL"],
+    [1, -1, "FR"],
+    [-1, 1, "BL"],
+    [1, 1, "BR"],
+  ];
+
+  return corners.map(([sx, sz, lbl], id) => {
+    const xEdge = sx < 0 ? bounds.minX : bounds.maxX;
+    const zEdge = sz < 0 ? bounds.minZ : bounds.maxZ;
+    const xInner = xEdge - sx * zoneW;
+    const zInner = zEdge - sz * zoneD;
+    return {
+      id,
+      label: `${lbl} L-Clamp Screw (${clampConfig.plywoodThicknessMm}mm Ply)`,
+      minX: Math.min(xEdge, xInner),
+      maxX: Math.max(xEdge, xInner),
+      minY: bounds.bottomY,
+      maxY: bounds.topY + 1.0,
+      minZ: Math.min(zEdge, zInner),
+      maxZ: Math.max(zEdge, zInner),
+    };
+  });
+}
+
+/**
+ * Exact world-space bounding boxes for the 4 physical 12 mm / 18 mm interlocking plywood
+ * Corner L-Clamps (base table foot + vertical stock wall + protruding bolt/screw heads),
+ * matching clampScrewZones3D.ts geometry 1:1.
+ */
+export function getPlywoodLClampBoxes3D(
+  bounds: GcodeProgram["stockBounds"],
+  clampConfig?: CustomStockItem["clampConfig"]
+): StockClampBox[] {
+  if (!clampConfig) return [];
+  const L = Math.max(80, bounds.maxX - bounds.minX);
+  const W = Math.max(36, bounds.maxZ - bounds.minZ);
+  const T = Math.max(12, bounds.topY - bounds.bottomY);
+  const hl = L * 0.5;
+  const hw = W * 0.5;
+  const cxStock = (bounds.minX + bounds.maxX) * 0.5;
+  const czStock = (bounds.minZ + bounds.maxZ) * 0.5;
+
+  const inset = Math.max(8, Math.min(L * 0.25, clampConfig.screwInsetMm || 18));
+  const ply = clampConfig.plywoodThicknessMm === 12 ? 12 : 18;
+  const plyGeoW = Math.min(48, Math.max(26, inset * 1.9));
+  const footLen = Math.min(34, Math.max(20, ply * 1.65));
+  const wallH = Math.max(T + 4, 24);
+  const headRadius = 2.3;
+
+  const corners: Array<[number, number, string]> = [
+    [-1, -1, "FL"],
+    [1, -1, "FR"],
+    [-1, 1, "BL"],
+    [1, 1, "BR"],
+  ];
+
+  return corners.map(([sx, sz, lbl], id) => {
+    const wallX = cxStock + sx * (hl - plyGeoW * 0.5 - 2);
+    const minX = wallX - plyGeoW * 0.5;
+    const maxX = wallX + plyGeoW * 0.5;
+
+    const footCenterZ = czStock + sz * (hw + ply * 0.7 + footLen * 0.5 - 1);
+    const footEdgeOuterZ = footCenterZ + sz * (footLen * 0.5);
+    const wallInnerZ = czStock + sz * hw;
+    const headOuterZ = czStock + sz * (hw + ply * 0.72 + headRadius);
+
+    return {
+      id,
+      label: `${lbl} Plywood L-Clamp (${ply}mm)`,
+      minX,
+      maxX,
+      minY: bounds.bottomY,
+      maxY: bounds.bottomY + Math.max(wallH, ply * 0.75 + 2.0),
+      minZ: Math.min(wallInnerZ, footEdgeOuterZ, headOuterZ),
+      maxZ: Math.max(wallInnerZ, footEdgeOuterZ, headOuterZ),
+    };
+  });
+}
+
+/**
+ * Checks whether the spoon bowl, neck, or handle 2D/3D geometry (including optional
+ * branch nudge/rotation offsets) intersects any of the 4 corner L-clamp screw placement zones.
+ */
+export function checkSpoonGeometryScrewIntersections(
+  bounds: GcodeProgram["stockBounds"],
+  clampConfig: CustomStockItem["clampConfig"] | undefined,
+  params?: DesignParameters,
+  topGeometry?: GeometryPath,
+  branchScan?: CustomStockItem["branchScan"]
+): {
+  intersections: SpoonScrewIntersection[];
+  minClearanceMm: number | null;
+  collidingZoneIds: number[];
+} {
+  const screwZones = getCornerScrewZones3D(bounds, clampConfig);
+  if (screwZones.length === 0 || !params) {
+    return { intersections: [], minClearanceMm: null, collidingZoneIds: [] };
+  }
+
+  const L = Math.max(80, params.overallLength || 220);
+  const bowlLen = Math.max(24, params.bowlLength || L * 0.34);
+  const spoonCenterX = (bounds.minX + bounds.maxX) * 0.5;
+  const spoonCenterZ = (bounds.minZ + bounds.maxZ) * 0.5;
+  const ox = branchScan?.spoonOffsetXMm ?? 0;
+  const oz = branchScan?.spoonOffsetZMm ?? 0;
+  const rotRad = ((branchScan?.spoonRotDeg ?? 0) * Math.PI) / 180;
+  const cosR = Math.cos(rotRad);
+  const sinR = Math.sin(rotRad);
+
+  const intersections: SpoonScrewIntersection[] = [];
+  const collidingSet = new Set<number>();
+  let minClearance = Infinity;
+
+  // Sample dense longitudinal stations covering the bowl rim, interior, neck, and handle end
+  const stations = 36;
+  const perZoneBest = new Map<number, SpoonScrewIntersection>();
+
+  for (let i = 0; i <= stations; i++) {
+    const t = i / stations;
+    const localX = t * L;
+    const s = evaluateSpoonSurfaceHeight(localX, 0, params, topGeometry, "upper");
+    const halfW = Math.max(0.5, s.halfW);
+    const region: "bowl" | "neck" | "handle" =
+      localX <= bowlLen + 4 ? "bowl" : localX <= bowlLen + L * 0.22 ? "neck" : "handle";
+
+    // Check left rim, center spine, and right rim (plus mid-bowl stations for bowl volume)
+    const latFracs = region === "bowl" ? [-1, -0.55, 0, 0.55, 1] : [-1, 0, 1];
+    for (const lf of latFracs) {
+      const dxLocal = localX - L * 0.5;
+      const dzLocal = -lf * halfW;
+      const wx = spoonCenterX + ox + (dxLocal * cosR - dzLocal * sinR);
+      const wz = spoonCenterZ + oz + (dxLocal * sinR + dzLocal * cosR);
+
+      for (const zone of screwZones) {
+        const dxOut = Math.max(zone.minX - wx, 0, wx - zone.maxX);
+        const dzOut = Math.max(zone.minZ - wz, 0, wz - zone.maxZ);
+        if (dxOut === 0 && dzOut === 0) {
+          // Inside screw keep-out zone: compute inward penetration depth to nearest boundary
+          const pen = Math.min(
+            wx - zone.minX,
+            zone.maxX - wx,
+            wz - zone.minZ,
+            zone.maxZ - wz
+          );
+          const signedClear = -pen;
+          if (signedClear < minClearance) minClearance = signedClear;
+          collidingSet.add(zone.id);
+          const prev = perZoneBest.get(zone.id);
+          if (!prev || pen > prev.penetrationMm || (region === "bowl" && prev.region !== "bowl")) {
+            perZoneBest.set(zone.id, {
+              zoneId: zone.id,
+              zoneLabel: zone.label,
+              region,
+              x: Number(wx.toFixed(2)),
+              z: Number(wz.toFixed(2)),
+              penetrationMm: Number(pen.toFixed(2)),
+            });
+          }
+        } else {
+          const dist = Math.hypot(dxOut, dzOut);
+          if (dist < minClearance) minClearance = dist;
+        }
+      }
+    }
+  }
+
+  perZoneBest.forEach((hit) => intersections.push(hit));
+  return {
+    intersections,
+    minClearanceMm: Number.isFinite(minClearance) ? Number(minClearance.toFixed(1)) : null,
+    collidingZoneIds: Array.from(collidingSet),
+  };
+}
+
 function pointSegDistAabbHit(
   x0: number,
   y0: number,
@@ -189,10 +407,14 @@ export function checkActiveMoveClampCollision(
   toolDiaMm: number,
   sequence: GcodeSequence,
   clampStyle: TableClampStyle = "corner_l",
-  stickoutMm = 22
+  stickoutMm = 22,
+  clampConfig?: CustomStockItem["clampConfig"]
 ): LiveClampCollisionState | null {
   if (!move) return null;
-  const boxes = getStockClampBoxes(stockBounds, clampStyle);
+  const hwClamps = clampConfig
+    ? getPlywoodLClampBoxes3D(stockBounds, clampConfig)
+    : getStockClampBoxes(stockBounds, clampStyle);
+  const boxes = [...hwClamps, ...getCornerScrewZones3D(stockBounds, clampConfig)];
   if (boxes.length === 0) return null;
 
   const isSeqB = sequence === "B";
@@ -252,12 +474,18 @@ export function runGcodeCollisionCheck(
   params?: DesignParameters,
   topGeometry?: GeometryPath,
   clampStyle?: TableClampStyle,
-  stickoutMm?: number
+  stickoutMm?: number,
+  clampConfig?: CustomStockItem["clampConfig"],
+  branchScan?: CustomStockItem["branchScan"]
 ): GcodeCollisionReport {
   const events: GcodeCollisionEvent[] = [];
   const effectiveClampStyle = clampStyle ?? program.clampStyle ?? "corner_l";
-  const clampBoxes = getStockClampBoxes(program.stockBounds, effectiveClampStyle);
+  const clampBoxes = clampConfig
+    ? getPlywoodLClampBoxes3D(program.stockBounds, clampConfig)
+    : getStockClampBoxes(program.stockBounds, effectiveClampStyle);
+  const screwBoxes = getCornerScrewZones3D(program.stockBounds, clampConfig);
   const collidingClamps = new Set<number>();
+  const collidingScrews = new Set<number>();
   const toolR = Math.max(0.5, program.toolDiaMm * 0.5);
   const isSeqB = program.sequence === "B";
   const effStickout = Math.max(12, Math.min(80, stickoutMm ?? program.stickoutMm ?? 22));
@@ -270,12 +498,14 @@ export function runGcodeCollisionCheck(
   const topWorldY = isSeqB ? program.stockBottomY : program.stockTopY;
 
   let clampHits = 0;
+  let screwHits = 0;
   let floorHits = 0;
   let rapidStrikes = 0;
   let gouges = 0;
 
   // Throttle repeated adjacent events of the same kind so reports stay readable
   let lastClampAt = -20;
+  let lastScrewAt = -20;
   let lastFloorAt = -20;
   let lastRapidAt = -12;
   let lastGougeAt = -16;
@@ -396,17 +626,74 @@ export function runGcodeCollisionCheck(
       }
     }
 
+    // 1b. Corner L-Clamp Wood Screw Keep-Out Zone Collision (both milling cuts AND low rapid crashes!)
+    if (screwBoxes.length > 0) {
+      const belowScrewTop = Math.min(m.y0, m.y1) <= screwBoxes[0].maxY;
+      if (m.kind !== "rapid" || belowScrewTop) {
+        for (const sBox of screwBoxes) {
+          if (pointSegDistAabbHit(m.x0, m.y0, m.z0, m.x1, m.y1, m.z1, sBox, toolR)) {
+            collidingScrews.add(sBox.id);
+            if (i - lastScrewAt > 4) {
+              lastScrewAt = i;
+              screwHits++;
+              events.push({
+                id: `col_screw_${i}`,
+                kind: "screw",
+                severity: "error",
+                moveIndex: i,
+                lineNo: m.lineNo,
+                x: m.x1,
+                y: m.y1,
+                z: m.z1,
+                cncZ: m.cncZ,
+                message: `${m.kind === "rapid" ? "G0 rapid" : "Milling path"} enters ${sBox.label} screw zone at N${m.lineNo * 10}`,
+              });
+            }
+            break;
+          }
+        }
+      }
+    }
+
     // Keep report compact for very large external files
     if (events.length >= 120) break;
   }
   void midX;
 
-  const errorCount = clampHits + floorHits + gouges;
+  // 5. Spoon Bowl & Full Spoon Geometry vs Corner L-Clamp Screw Placement Zones
+  const spoonCheck = checkSpoonGeometryScrewIntersections(
+    program.stockBounds,
+    clampConfig,
+    params,
+    topGeometry,
+    branchScan
+  );
+  let bowlScrewHits = 0;
+  for (const hit of spoonCheck.intersections) {
+    collidingScrews.add(hit.zoneId);
+    bowlScrewHits++;
+    events.push({
+      id: `col_bowl_screw_${hit.zoneId}`,
+      kind: "bowl_screw",
+      severity: "error",
+      moveIndex: 0,
+      lineNo: 0,
+      x: hit.x,
+      y: program.stockBounds.topY + 0.5,
+      z: hit.z,
+      cncZ: 0,
+      message: `Spoon ${hit.region} overlaps ${hit.zoneLabel} (${hit.penetrationMm.toFixed(1)} mm inside screw zone)`,
+    });
+  }
+
+  const errorCount = clampHits + screwHits + bowlScrewHits + floorHits + gouges;
   const warningCount = rapidStrikes;
 
   return {
     events,
     clampHits,
+    screwHits,
+    bowlScrewHits,
     floorHits,
     rapidStrikes,
     gouges,
@@ -414,6 +701,11 @@ export function runGcodeCollisionCheck(
     warningCount,
     safe: errorCount === 0 && warningCount === 0,
     collidingClampIds: Array.from(collidingClamps),
+    collidingScrewIds: Array.from(collidingScrews),
+    clampBoxes,
+    screwZoneBoxes: screwBoxes,
+    spoonScrewIntersections: spoonCheck.intersections,
+    minScrewClearanceMm: spoonCheck.minClearanceMm,
   };
 }
 

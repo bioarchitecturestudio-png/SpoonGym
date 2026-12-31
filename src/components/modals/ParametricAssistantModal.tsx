@@ -68,7 +68,7 @@ const MATERIALS: Array<{ id: WoodFinish; name: string; note: string }> = [
   { id: "wood_walnut", name: "Black Walnut", note: "Dense dark hardwood · crisp CNC relief" },
   { id: "wood_maple", name: "Hard Maple", note: "Tight pale grain · ideal for fine lines" },
   { id: "wood_cherry", name: "Cherry", note: "Warm satin finish · balanced carving" },
-  { id: "wood_olive", name: "Olivewood", note: "High figure · bold differential growth" },
+  { id: "wood_olive", name: "Olivewood", note: "High figure · bold contour & line texture" },
   { id: "wood_ash", name: "White Ash", note: "Strong flexible neck · lightweight" },
   { id: "technical", name: "Polymer / Composite", note: "Uniform block · ultra-fine tolerances" },
 ];
@@ -247,8 +247,8 @@ export const ParametricAssistantModal: React.FC = () => {
               <div className="grid grid-cols-2 gap-2.5">
                 {[
                   { id: "parallel", label: "Parallel Lines", desc: "Clean harmonic machining ridges" },
-                  { id: "differential_growth", label: "Differential Growth", desc: "Organic meandering relief curve" },
-                  { id: "hybrid", label: "Hybrid Vector", desc: "Combines parallel + growth layers" },
+                  { id: "contour_iso", label: "Contour Iso Lines", desc: "Nested topographic silhouette lines" },
+                  { id: "hybrid", label: "Hybrid Lines", desc: "Combines parallel + contour iso lines" },
                   { id: "none", label: "Pure Smooth", desc: "No surface engraving vector paths" },
                 ].map((opt) => (
                   <button

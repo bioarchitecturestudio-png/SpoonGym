@@ -36,6 +36,7 @@ import { ParametricAssistantModal } from "./components/modals/ParametricAssistan
 import { ProceduralPdfModal } from "./components/modals/ProceduralPdfModal";
 import { ActionHistoryTreeHUD } from "./components/common/ActionHistoryTreeHUD";
 import { OpeningPresentation } from "./components/common/OpeningPresentation";
+import { AppFooter } from "./components/common/AppFooter";
 import { SpoonConcavityToolset } from "./components/viewport/SpoonConcavityToolset";
 import { ToolMode, ViewMode, WoodFinish } from "./types/design";
 import {
@@ -682,6 +683,9 @@ export function App() {
 
       {/* Opening Presentation Title Reveal (auto-fades to reveal live 3D animation) */}
       <OpeningPresentation />
+
+      {/* Discreet Understated Footer: Creator Credit & MIT License */}
+      <AppFooter />
     </div>
   );
 }

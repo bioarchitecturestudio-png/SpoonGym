@@ -8,6 +8,11 @@ import {
 } from "../types/design";
 import { sampleGeometryPath } from "./bezier";
 import { evaluateCutterAt } from "./spoonConcavity";
+import {
+  buildPoleFreeClosedQuadMesh,
+  quadMeshToBufferGeometry,
+  subdivideCatmullClark,
+} from "./quadSubdivEngine";
 
 export function getDefaultSculptState(): SculptState {
   return {
@@ -100,7 +105,7 @@ function makeOutlineSampler(
     };
   }
 
-  const samples = sampleGeometryPath(topGeometry, 24);
+  const samples = sampleGeometryPath(topGeometry, 32);
   let minX = Infinity;
   let maxX = -Infinity;
   for (let k = 0; k < samples.length; k++) {
@@ -132,11 +137,29 @@ function makeOutlineSampler(
             if (y < yBot) yBot = y;
             hits++;
           }
+        } else {
+          if (p0.y > yTop) yTop = p0.y;
+          if (p0.y < yBot) yBot = p0.y;
+          if (p1.y > yTop) yTop = p1.y;
+          if (p1.y < yBot) yBot = p1.y;
+          hits += 2;
         }
       }
     }
+    if (hits === 1) {
+      return { yCenter: (yTop + yBot) * 0.5, halfW: 0.6 };
+    }
     if (hits < 2) {
-      return { yCenter: 0, halfW: 1.5 };
+      let closestDist = Infinity;
+      let closestY = 0;
+      for (let k = 0; k < samples.length; k++) {
+        const d = Math.abs(samples[k].x - clampedX);
+        if (d < closestDist) {
+          closestDist = d;
+          closestY = samples[k].y;
+        }
+      }
+      return { yCenter: closestY, halfW: 0.6 };
     }
     return {
       yCenter: (yTop + yBot) * 0.5,
@@ -145,6 +168,72 @@ function makeOutlineSampler(
   };
 
   return { minX, maxX, sampleAtX };
+}
+
+interface FrontProfileSampler {
+  hasFront: boolean;
+  sampleAtX: (x: number) => { yTop: number; yBottom: number; valid: boolean };
+}
+
+/**
+ * Samples the 2D Front elevation path (frontGeometry) from view 02 so edits to
+ * tip lift, bowl depth, neck rise, and handle arch/thickness propagate cleanly to 03 3D Sculpt.
+ */
+function makeFrontProfileSampler(
+  frontGeometry: GeometryPath | undefined
+): FrontProfileSampler {
+  const pts = frontGeometry?.points;
+  if (!pts || pts.length < 4) {
+    return {
+      hasFront: false,
+      sampleAtX: () => ({ yTop: 0, yBottom: 0, valid: false }),
+    };
+  }
+  const samples = sampleGeometryPath(frontGeometry, 32);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (let k = 0; k < samples.length; k++) {
+    if (samples[k].x < minX) minX = samples[k].x;
+    if (samples[k].x > maxX) maxX = samples[k].x;
+  }
+  if (!isFinite(minX) || maxX - minX < 5) {
+    return {
+      hasFront: false,
+      sampleAtX: () => ({ yTop: 0, yBottom: 0, valid: false }),
+    };
+  }
+
+  return {
+    hasFront: true,
+    sampleAtX: (x: number) => {
+      const clampedX = Math.max(minX, Math.min(maxX, x));
+      let yTop = -Infinity;
+      let yBot = Infinity;
+      let hits = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const p0 = samples[i];
+        const p1 = samples[(i + 1) % samples.length];
+        const minSx = Math.min(p0.x, p1.x);
+        const maxSx = Math.max(p0.x, p1.x);
+        if (clampedX >= minSx - 0.001 && clampedX <= maxSx + 0.001) {
+          const dx = p1.x - p0.x;
+          if (Math.abs(dx) > 1e-5) {
+            const t = (clampedX - p0.x) / dx;
+            if (t >= -0.001 && t <= 1.001) {
+              const y = p0.y + t * (p1.y - p0.y);
+              if (y > yTop) yTop = y;
+              if (y < yBot) yBot = y;
+              hits++;
+            }
+          }
+        }
+      }
+      if (hits < 2 || !isFinite(yTop) || !isFinite(yBot)) {
+        return { yTop: 0, yBottom: 0, valid: false };
+      }
+      return { yTop, yBottom: yBot, valid: true };
+    },
+  };
 }
 
 /**
@@ -214,14 +303,15 @@ function evaluateSpoonSection(
   maxX: number,
   params: DesignParameters,
   sampleAtX: (x: number) => { yCenter: number; halfW: number },
-  sculpt: SculptState | undefined
+  sculpt: SculptState | undefined,
+  frontSampler?: FrontProfileSampler
 ): SpoonCrossSection {
   const fullLength = Math.max(10, maxX - minX);
   const u = Math.max(0, Math.min(1, (x - minX) / fullLength));
   const distFromTip = x - minX;
   const sculptMod = evaluateSculptModifiers(u, sculpt);
   const boundary = sampleAtX(x);
-  const halfW = Math.max(0.75, boundary.halfW * sculptMod.widthMul);
+  const halfW = Math.max(0.85, boundary.halfW * sculptMod.widthMul);
 
   const effectiveBowlLength = Math.min(params.bowlLength || 65, fullLength * 0.62);
   const neckTransitionLength = Math.min(38, fullLength * 0.22);
@@ -240,7 +330,7 @@ function evaluateSpoonSection(
   // Continuous cavity depth along bowl
   const bx = Math.max(0, Math.min(1, distFromTip / Math.max(1, effectiveBowlLength)));
   const rimTipFade = smoothstep(Math.min(1, bx / 0.1));
-  const cavityDepth =
+  let cavityDepth =
     bowlDepth * Math.max(0, Math.sin(Math.PI * Math.pow(bx, 0.72))) * rimTipFade * bowlBlend;
 
   // Continuous spine centerline with ergonomic swan-neck lift + handle arch
@@ -248,14 +338,38 @@ function evaluateSpoonSection(
   const handleSpan = Math.max(1, maxX - (minX + neckEnd));
   const hx = Math.max(0, Math.min(1, (x - (minX + neckEnd)) / handleSpan));
   const tipLift = (1 - smoothstep(Math.min(1, bx / 0.65))) * 3.0;
-  const spineY =
+  let spineY =
     tipLift +
     neckRise * neckT +
     Math.sin(Math.PI * hx) * archHeight * neckT +
     sculptMod.pullY;
 
-  const wallT = baseWallT * sculptMod.thicknessMul;
-  const handleT = baseHandleT * (1 - hx * 0.16) * sculptMod.thicknessMul;
+  let wallT = baseWallT * sculptMod.thicknessMul;
+  let handleT = baseHandleT * (1 - hx * 0.16) * sculptMod.thicknessMul;
+
+  // Synchronize elevation envelope with 02 Vector 2D Front view when supplied
+  if (frontSampler?.hasFront) {
+    const fSample = frontSampler.sampleAtX(x);
+    if (fSample.valid) {
+      const fThick = Math.max(2.0, Math.min(54, fSample.yTop - fSample.yBottom));
+      const fMid = (fSample.yTop + fSample.yBottom) * 0.5;
+      // Blend smoothly: handle spine & thickness follow 2D Front directly;
+      // bowl rim/belly honor 2D Front top & under-curve depth
+      const handleWeight = 1 - bowlBlend;
+      const frontSpineTarget = fMid + sculptMod.pullY;
+      spineY = spineY * bowlBlend + frontSpineTarget * handleWeight;
+      handleT = handleT * (0.25 * bowlBlend) + (fThick * sculptMod.thicknessMul) * (1 - 0.25 * bowlBlend);
+
+      const frontBowlRim = fSample.yTop + sculptMod.pullY;
+      const frontBowlDepth = Math.max(0, fThick - baseWallT);
+      if (bowlBlend > 0.15) {
+        const syncMix = smoothstep((bowlBlend - 0.15) / 0.65) * 0.72;
+        spineY = spineY * (1 - syncMix) + frontBowlRim * syncMix;
+        cavityDepth = cavityDepth * (1 - syncMix) + frontBowlDepth * rimTipFade * bowlBlend * syncMix;
+      }
+      wallT = Math.max(2.2, wallT);
+    }
+  }
 
   // Smooth stress indicator peaking in the neck bridge
   const neckMid = (neckStart + neckEnd) * 0.5;
@@ -284,20 +398,26 @@ function evaluateRingPointY(
   params: DesignParameters
 ): number {
   const absSin = Math.abs(sinA);
+  // Smoothly regularize near sinA = 0 so the extreme lateral rims (theta = 0 / PI)
+  // join upper and lower surfaces with a continuous rounded wooden edge (no pinch/crease).
+  const sAbs = Math.sqrt(sinA * sinA + 0.008);
+  const smoothSign = sinA / Math.hypot(sinA, 0.22);
+  const upperMix = 0.5 + 0.5 * (sinA / Math.hypot(sinA, 0.14));
+
   const concavity = params.spoonConcavity;
   const hasCutter = Boolean(concavity?.enabled && concavity?.applyBooleanDifference);
 
   // Smooth handle elliptical profile
   const handleHalfT = sec.handleT * 0.5;
-  const handleCrown = Math.pow(absSin, 0.82) * handleHalfT;
-  const handleY = sec.spineY + (sinA >= 0 ? handleCrown : -handleCrown);
+  const handleCrown = Math.pow(sAbs, 0.82) * handleHalfT;
+  const handleY = sec.spineY + smoothSign * handleCrown;
 
   // Smooth spoon bowl scoop (concave upper dish + smooth rounded outer belly)
-  let bowlInnerY = sec.spineY - sec.cavityDepth * Math.pow(absSin, 1.32);
+  let bowlInnerY = sec.spineY - sec.cavityDepth * Math.pow(sAbs, 1.32);
   let bowlOuterY =
     sec.spineY -
-    sec.cavityDepth * Math.pow(absSin, 1.24) -
-    sec.wallT * Math.pow(absSin, 0.68);
+    sec.cavityDepth * Math.pow(sAbs, 1.24) -
+    sec.wallT * Math.pow(sAbs, 0.68);
 
   if (hasCutter && concavity && sec.bowlBlend > 0.01) {
     const cutterEval = evaluateCutterAt(concavity, sec.distFromTip, lateralCoord);
@@ -305,17 +425,15 @@ function evaluateRingPointY(
       // Clamp cutter depth so it never pushes wildly below the outer shell
       const safeCavity = Math.max(-sec.cavityDepth * 1.15 - 2, cutterEval.zCavity);
       const safeOuter = safeCavity - sec.wallT;
-      bowlInnerY = Math.min(bowlInnerY, sec.spineY + safeCavity * Math.pow(absSin, 1.15));
-      bowlOuterY = Math.min(bowlOuterY, sec.spineY + safeOuter * Math.pow(absSin, 0.92));
+      bowlInnerY = Math.min(bowlInnerY, sec.spineY + safeCavity * Math.pow(sAbs, 1.15));
+      bowlOuterY = Math.min(bowlOuterY, sec.spineY + safeOuter * Math.pow(sAbs, 0.92));
     }
   }
 
-  // Blend smoothly between bowl and handle so upper/lower surfaces NEVER step or tear
-  const bowlY = sinA >= 0 ? bowlInnerY : bowlOuterY;
+  // Blend smoothly across upper/lower bowl rim and between bowl and handle so surfaces NEVER step or tear
+  const bowlY = bowlOuterY * (1 - upperMix) + bowlInnerY * upperMix;
   const t = sec.bowlBlend;
-  // Slightly keep rim thickness rounded at sinA ~ 0 so the bowl lip reads as physical carved wood
-  const lipThicknessOffset =
-    t * sec.wallT * 0.25 * (1 - absSin) * (sinA >= 0 ? 1 : -1);
+  const lipThicknessOffset = t * sec.wallT * 0.28 * (1 - absSin) * smoothSign;
 
   let yOut = handleY * (1 - t) + bowlY * t + lipThicknessOffset;
 
@@ -327,7 +445,7 @@ function evaluateRingPointY(
     const distFromEdge = Math.max(0, 1 - Math.min(1, Math.abs(lateralCoord - sec.yCenter) / Math.max(0.5, sec.halfW)));
     if (distFromEdge < rimFrac) {
       const k = distFromEdge / rimFrac; // 0 right on rim edge, 1 inside bevel zone
-      const sign = sinA >= 0 ? 1 : -1;
+      const sign = sinA / Math.hypot(sinA, 0.18);
       const centerLipY = sec.spineY - t * sec.cavityDepth * 0.12;
       if (edgeProfile === "chamfer") {
         // Crisp linear 45-degree architectural chamfer facet
@@ -353,10 +471,12 @@ export function evaluateSpoonSurfaceHeight(
   lateralY: number,
   params: DesignParameters,
   topGeometry?: GeometryPath,
-  surface: "upper" | "lower" = "upper"
+  surface: "upper" | "lower" = "upper",
+  frontGeometry?: GeometryPath
 ): { y: number; u: number; halfW: number } {
   const { minX, maxX, sampleAtX } = makeOutlineSampler(topGeometry, params);
-  const sec = evaluateSpoonSection(x, minX, maxX, params, sampleAtX, params.sculptState);
+  const frontSampler = frontGeometry ? makeFrontProfileSampler(frontGeometry) : undefined;
+  const sec = evaluateSpoonSection(x, minX, maxX, params, sampleAtX, params.sculptState, frontSampler);
   const relY = Math.max(-1, Math.min(1, (lateralY - sec.yCenter) / sec.halfW));
   const sinMag = Math.sqrt(Math.max(0, 1 - relY * relY));
   const sinA = surface === "upper" ? sinMag : -sinMag;
@@ -512,10 +632,12 @@ export function computeRefinedTopologyConfig(
  */
 export function buildFastSculptSpoonMesh(
   params: DesignParameters,
-  topGeometry?: GeometryPath
+  topGeometry?: GeometryPath,
+  frontGeometry?: GeometryPath
 ): FastSculptMeshResult {
   const sculpt = params.sculptState || getDefaultSculptState();
   const { minX, maxX, sampleAtX } = makeOutlineSampler(topGeometry, params);
+  const frontSampler = frontGeometry ? makeFrontProfileSampler(frontGeometry) : undefined;
   const fullLength = Math.max(10, maxX - minX);
   const midX = (minX + maxX) / 2;
 
@@ -551,12 +673,22 @@ export function buildFastSculptSpoonMesh(
   const curvatureBias = Math.max(0, Math.min(1, remesh?.curvatureBias ?? 0.68));
   const preserveRim = remesh?.preserveRim ?? true;
   const edgeProfile = remesh?.edgeProfile || "smooth";
-  const stride = segmentsRadial + 1;
-  const vertexCount = (segmentsX + 1) * stride + 2; // +2 for end caps
-  const positions = new Float32Array(vertexCount * 3);
-  const uvs = new Float32Array(vertexCount * 2);
-  const colors = new Float32Array(vertexCount * 3);
-  const indices: number[] = [];
+  // Always build from a closed pole-free all-quad control cage refined by Catmull-Clark
+  // quad subdivision (>= 1 pass; 2 passes for smooth_subdiv or high smoothPasses).
+  const subdivLevels = remeshMode === "smooth_subdiv" || smoothPasses >= 3 ? 2 : 1;
+  const baseX =
+    subdivLevels === 2
+      ? Math.max(12, Math.round(segmentsX / 4))
+      : Math.max(16, Math.round(segmentsX / 2));
+  const baseR =
+    subdivLevels === 2
+      ? snapEven(Math.max(8, Math.round(segmentsRadial / 4)), 8, 28, 2)
+      : snapEven(Math.max(8, Math.round(segmentsRadial / 2)), 8, 48, 2);
+
+  const cageVertCount = (baseX + 1) * baseR;
+  const positions = new Float32Array(cageVertCount * 3);
+  const uvs = new Float32Array(cageVertCount * 2);
+  const colors = new Float32Array(cageVertCount * 3);
 
   // True curvature-adaptive longitudinal station CDF: packs dense rings around the bowl tip,
   // deep concavity rim, and neck throat while relaxing sparse rings along the flatter handle.
@@ -569,7 +701,7 @@ export function buildFastSculptSpoonMesh(
     for (let k = 0; k <= N; k++) {
       const localT = k / N;
       const uSample = startT + localT * (endT - startT);
-      const sec = evaluateSpoonSection(minX + uSample * fullLength, minX, maxX, params, sampleAtX, sculpt);
+      const sec = evaluateSpoonSection(minX + uSample * fullLength, minX, maxX, params, sampleAtX, sculpt, frontSampler);
       widths[k] = sec.halfW;
       spineYs[k] = sec.spineY;
       cavities[k] = sec.cavityDepth * sec.bowlBlend;
@@ -590,7 +722,6 @@ export function buildFastSculptSpoonMesh(
     let accum = 0;
     cdfTable = new Float32Array(N + 1);
     for (let k = 0; k <= N; k++) {
-      // Smooth local weight with subtle baseline floor so handle stays crisp too
       const normC = Math.min(1, rawCurv[k] / maxCurv);
       weights[k] = 1.0 + curvatureBias * 2.6 * Math.sqrt(normC);
       if (k > 0) accum += 0.5 * (weights[k - 1] + weights[k]);
@@ -603,7 +734,6 @@ export function buildFastSculptSpoonMesh(
   const warpLocalU = (t: number): number => {
     if (!cdfTable) return t;
     const N = cdfTable.length - 1;
-    // Invert monotone CDF with binary search
     let lo = 0;
     let hi = N;
     while (lo < hi - 1) {
@@ -620,12 +750,21 @@ export function buildFastSculptSpoonMesh(
 
   let ptr3 = 0;
   let ptr2 = 0;
+  let startEndHalfW = 2;
+  let finishEndHalfW = 2;
 
-  for (let i = 0; i <= segmentsX; i++) {
-    const localU = i === 0 ? 0 : i === segmentsX ? 1 : warpLocalU(i / segmentsX);
+  // Exact circumradius factor compensating half-step radial chord sag (cos(pi/baseR))
+  // so the subdivided 3D silhouette aligns tightly with the 02 Vector 2D outline.
+  const chordComp = 1 / Math.cos(Math.PI / baseR);
+
+  for (let i = 0; i <= baseX; i++) {
+    const localU = i === 0 ? 0 : i === baseX ? 1 : warpLocalU(i / baseX);
     const u = startT + localU * (endT - startT);
     const x = minX + u * fullLength;
-    const sec = evaluateSpoonSection(x, minX, maxX, params, sampleAtX, sculpt);
+    const sec = evaluateSpoonSection(x, minX, maxX, params, sampleAtX, sculpt, frontSampler);
+    const cageHalfW = sec.halfW * chordComp;
+    if (i === 0) startEndHalfW = cageHalfW;
+    if (i === baseX) finishEndHalfW = cageHalfW;
 
     // Map stress scalar to cyan-amber-crimson palette
     const s = sec.stress;
@@ -633,19 +772,21 @@ export function buildFastSculptSpoonMesh(
     const sg = s < 0.5 ? 0.65 + s * 0.5 : 0.9 - (s - 0.5) * 1.25;
     const sb = s < 0.5 ? 0.95 - s * 0.8 : 0.55 - (s - 0.5) * 0.9;
 
-    for (let j = 0; j <= segmentsRadial; j++) {
-      const v = j / segmentsRadial;
-      const theta = v * Math.PI * 2;
+    // Half-step radial angle offset so no vertices sit on or pinch at theta = 0 / PI lateral rims
+    for (let j = 0; j < baseR; j++) {
+      const theta = ((j + 0.5) / baseR) * Math.PI * 2;
       const cosA = Math.cos(theta);
       const sinA = Math.sin(theta);
-      const lateralCoord = sec.yCenter + cosA * sec.halfW;
+      const lateralCoord = sec.yCenter + cosA * cageHalfW;
       const vertY = evaluateRingPointY(sec, sinA, lateralCoord, params);
+      // Periodic UV across width eliminates seam wrap streaks on welded rings
+      const vPeriodic = Math.acos(Math.max(-1, Math.min(1, cosA))) / Math.PI;
 
       positions[ptr3] = x - midX;
       positions[ptr3 + 1] = vertY;
       positions[ptr3 + 2] = -lateralCoord;
       uvs[ptr2] = u;
-      uvs[ptr2 + 1] = v;
+      uvs[ptr2 + 1] = vPeriodic;
       colors[ptr3] = sr;
       colors[ptr3 + 1] = sg;
       colors[ptr3 + 2] = sb;
@@ -654,56 +795,15 @@ export function buildFastSculptSpoonMesh(
     }
   }
 
-  // TRUE outward CCW winding:
-  // At top (theta = PI/2): (b - a) = (+X), (d - a) = (+Z), so (d - a) x (b - a) = (+Y) outward!
-  for (let i = 0; i < segmentsX; i++) {
-    for (let j = 0; j < segmentsRadial; j++) {
-      const a = i * stride + j;
-      const b = (i + 1) * stride + j;
-      const c = (i + 1) * stride + (j + 1);
-      const d = i * stride + (j + 1);
-      indices.push(a, d, b, b, d, c);
-    }
-  }
-
-  // Cap start (-X normal) and end (+X normal) cross sections with outward winding
-  const capStartIdx = (segmentsX + 1) * stride;
-  const capEndIdx = capStartIdx + 1;
-  let sx = 0, sy = 0, sz = 0;
-  let ex = 0, ey = 0, ez = 0;
-  for (let j = 0; j < segmentsRadial; j++) {
-    sx += positions[j * 3];
-    sy += positions[j * 3 + 1];
-    sz += positions[j * 3 + 2];
-    const eBase = (segmentsX * stride + j) * 3;
-    ex += positions[eBase];
-    ey += positions[eBase + 1];
-    ez += positions[eBase + 2];
-  }
-  positions[capStartIdx * 3] = sx / segmentsRadial;
-  positions[capStartIdx * 3 + 1] = sy / segmentsRadial;
-  positions[capStartIdx * 3 + 2] = sz / segmentsRadial;
-  positions[capEndIdx * 3] = ex / segmentsRadial;
-  positions[capEndIdx * 3 + 1] = ey / segmentsRadial;
-  positions[capEndIdx * 3 + 2] = ez / segmentsRadial;
-  colors[capStartIdx * 3] = 0.13; colors[capStartIdx * 3 + 1] = 0.83; colors[capStartIdx * 3 + 2] = 0.93;
-  colors[capEndIdx * 3] = 0.13; colors[capEndIdx * 3 + 1] = 0.83; colors[capEndIdx * 3 + 2] = 0.93;
-
-  for (let j = 0; j < segmentsRadial; j++) {
-    indices.push(capStartIdx, j + 1, j);
-    const base = segmentsX * stride;
-    indices.push(capEndIdx, base + j, base + j + 1);
-  }
-
-  // Optional volume-preserving Taubin Laplacian fairing (λ = 0.42, µ = -0.44)
-  // with optional rim-bevel preservation so chamfer/fillet profiles stay crisp.
+  // Optional volume-preserving Taubin Laplacian fairing on the welded control cage
+  // prior to Catmull-Clark subdivision (respects crisp bevel rim preservation when enabled).
   if (smoothPasses > 0) {
+    const cageFairPasses = Math.min(2, smoothPasses);
     const scratch = new Float32Array(positions.length);
-    const rimMask = new Float32Array(segmentsRadial);
-    for (let j = 0; j < segmentsRadial; j++) {
+    const rimMask = new Float32Array(baseR);
+    for (let j = 0; j < baseR; j++) {
       if (preserveRim && edgeProfile !== "smooth") {
-        const theta = (j / segmentsRadial) * Math.PI * 2;
-        // Attenuate smoothing right near lateral rims (cos ≈ ±1) to lock bevel sharpness
+        const theta = ((j + 0.5) / baseR) * Math.PI * 2;
         const edgeProx = Math.pow(Math.abs(Math.cos(theta)), 4);
         rimMask[j] = 1 - 0.82 * edgeProx;
       } else {
@@ -712,16 +812,16 @@ export function buildFastSculptSpoonMesh(
     }
     const applyFairStep = (factor: number) => {
       scratch.set(positions);
-      for (let i = 1; i < segmentsX; i++) {
-        for (let j = 0; j < segmentsRadial; j++) {
+      for (let i = 1; i < baseX; i++) {
+        for (let j = 0; j < baseR; j++) {
           const w = factor * rimMask[j];
-          const idx = (i * stride + j) * 3;
-          const jPrev = (j - 1 + segmentsRadial) % segmentsRadial;
-          const jNext = (j + 1) % segmentsRadial;
-          const n0 = ((i - 1) * stride + j) * 3;
-          const n1 = ((i + 1) * stride + j) * 3;
-          const n2 = (i * stride + jPrev) * 3;
-          const n3 = (i * stride + jNext) * 3;
+          const idx = (i * baseR + j) * 3;
+          const jPrev = (j - 1 + baseR) % baseR;
+          const jNext = (j + 1) % baseR;
+          const n0 = ((i - 1) * baseR + j) * 3;
+          const n1 = ((i + 1) * baseR + j) * 3;
+          const n2 = (i * baseR + jPrev) * 3;
+          const n3 = (i * baseR + jNext) * 3;
           const ax = (positions[n0] + positions[n1] + positions[n2] + positions[n3]) * 0.25;
           const ay = (positions[n0 + 1] + positions[n1 + 1] + positions[n2 + 1] + positions[n3 + 1]) * 0.25;
           const az = (positions[n0 + 2] + positions[n1 + 2] + positions[n2 + 2] + positions[n3 + 2]) * 0.25;
@@ -729,48 +829,38 @@ export function buildFastSculptSpoonMesh(
           scratch[idx + 1] = positions[idx + 1] + w * (ay - positions[idx + 1]);
           scratch[idx + 2] = positions[idx + 2] + w * (az - positions[idx + 2]);
         }
-        // Keep seam vertex welded identically to j = 0
-        const s0 = (i * stride) * 3;
-        const sN = (i * stride + segmentsRadial) * 3;
-        scratch[sN] = scratch[s0];
-        scratch[sN + 1] = scratch[s0 + 1];
-        scratch[sN + 2] = scratch[s0 + 2];
       }
       positions.set(scratch);
     };
-    for (let p = 0; p < smoothPasses; p++) {
-      applyFairStep(0.42);
-      applyFairStep(-0.44);
+    for (let p = 0; p < cageFairPasses; p++) {
+      applyFairStep(0.36);
+      applyFairStep(-0.38);
     }
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  // Scale rounded cap dome gently with the narrower end ring so narrow tips never fold
+  const endCapBulgeMm = Math.min(1.6, Math.max(0.35, Math.min(startEndHalfW, finishEndHalfW) * 0.22));
+  let qMesh = buildPoleFreeClosedQuadMesh({
+    ringsX: baseX,
+    radialQuads: baseR,
+    positions,
+    uvs,
+    colors,
+    endCapBulgeMm,
+  });
 
-  // Weld UV seam normals (j = 0 and j = segmentsRadial) so the rim edge has zero shading crease
-  const normAttr = geometry.getAttribute("normal") as THREE.BufferAttribute;
-  for (let i = 0; i <= segmentsX; i++) {
-    const idx0 = i * stride;
-    const idxN = i * stride + segmentsRadial;
-    const nx = normAttr.getX(idx0) + normAttr.getX(idxN);
-    const ny = normAttr.getY(idx0) + normAttr.getY(idxN);
-    const nz = normAttr.getZ(idx0) + normAttr.getZ(idxN);
-    const len = Math.hypot(nx, ny, nz) || 1;
-    normAttr.setXYZ(idx0, nx / len, ny / len, nz / len);
-    normAttr.setXYZ(idxN, nx / len, ny / len, nz / len);
+  // Always refine with Catmull-Clark quad subdivision (subdivLevels >= 1)
+  for (let lvl = 0; lvl < subdivLevels; lvl++) {
+    qMesh = subdivideCatmullClark(qMesh);
   }
-  normAttr.needsUpdate = true;
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
+
+  const built = quadMeshToBufferGeometry(qMesh, subdivLevels);
+  const geometry = built.geometry;
 
   // Compute world positions for interactive 3D control point gizmos
   const controlPointWorldPositions = sculpt.controlPoints.map((cp) => {
     const px = minX + cp.u * fullLength;
-    const surf = evaluateSpoonSurfaceHeight(px, cp.v * 12, params, topGeometry, "upper");
+    const surf = evaluateSpoonSurfaceHeight(px, cp.v * 12, params, topGeometry, "upper", frontGeometry);
     return {
       cp,
       x: px - midX,
@@ -782,7 +872,7 @@ export function buildFastSculptSpoonMesh(
   // Compute subdividing plane geometry specs
   const planeSlices = sculpt.planes.map((plane) => {
     const px = minX + plane.positionT * fullLength;
-    const surf = evaluateSpoonSurfaceHeight(px, 0, params, topGeometry, "upper");
+    const surf = evaluateSpoonSurfaceHeight(px, 0, params, topGeometry, "upper", frontGeometry);
     return {
       plane,
       x: px - midX,
@@ -792,40 +882,10 @@ export function buildFastSculptSpoonMesh(
     };
   });
 
-  // Tag structured quad topology grid so TopoMesh overlay can render pure quad flow (no diagonal clutter)
-  geometry.userData.topoGrid = { segmentsX, segmentsRadial };
-
-  // Compute live quad-flow aspect score (0..100%) and mean edge length (mm)
-  let edgeLenSum = 0;
-  let aspectSum = 0;
-  let sampleCount = 0;
-  const xStep = Math.max(1, Math.floor(segmentsX / 24));
-  const rStep = Math.max(1, Math.floor(segmentsRadial / 14));
-  for (let i = 0; i < segmentsX; i += xStep) {
-    for (let j = 0; j < segmentsRadial; j += rStep) {
-      const a = (i * stride + j) * 3;
-      const b = ((i + 1) * stride + j) * 3;
-      const d = (i * stride + (j + 1)) * 3;
-      const du = Math.hypot(
-        positions[b] - positions[a],
-        positions[b + 1] - positions[a + 1],
-        positions[b + 2] - positions[a + 2]
-      );
-      const dv = Math.hypot(
-        positions[d] - positions[a],
-        positions[d + 1] - positions[a + 1],
-        positions[d + 2] - positions[a + 2]
-      );
-      if (du > 1e-4 && dv > 1e-4) {
-        edgeLenSum += 0.5 * (du + dv);
-        aspectSum += Math.min(du, dv) / Math.max(du, dv);
-        sampleCount++;
-      }
-    }
-  }
-  const avgEdgeMm = sampleCount > 0 ? Number((edgeLenSum / sampleCount).toFixed(2)) : 0;
-  const quadAspectScore = sampleCount > 0 ? Math.round((aspectSum / sampleCount) * 100) : 0;
-  const triangleCount = Math.floor(indices.length / 3);
+  const vertexCount = geometry.getAttribute("position").count;
+  const triangleCount = built.quadCount * 2;
+  const outSegmentsX = baseX * (1 << subdivLevels);
+  const outSegmentsRadial = baseR * (1 << subdivLevels);
 
   return {
     geometry,
@@ -840,13 +900,13 @@ export function buildFastSculptSpoonMesh(
     meshStats: {
       vertices: vertexCount,
       triangles: triangleCount,
-      edges: Math.round(indices.length / 2),
+      edges: built.edgeCount,
       mode: remeshMode,
-      segmentsX,
-      segmentsRadial,
+      segmentsX: outSegmentsX,
+      segmentsRadial: outSegmentsRadial,
       smoothPasses,
-      avgEdgeMm,
-      quadAspectScore,
+      avgEdgeMm: built.avgEdgeMm,
+      quadAspectScore: built.quadAspectScore,
       densityTier: classifyDensityTier(triangleCount),
     },
   };

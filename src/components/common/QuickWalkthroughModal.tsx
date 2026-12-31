@@ -14,50 +14,50 @@ interface QuickWalkthroughModalProps {
 
 const STEPS = [
   {
-    id: "sculpt",
+    id: "stock",
     index: "01",
-    title: "Sculpt & Views",
+    title: "Stock, Bark Branches & Corner L-Clamps",
     summary:
-      "Shape your spoon in a single focused workspace with branching undo history so every edit stays reversible.",
+      "Start with how the wood sits on your Mach3 table: rectangular hardwood blanks or cylindrical bark-branch sections held by 12 mm / 18 mm plywood L-clamps.",
     tips: [
-      "Switch between Orbit (O), Pull/Push (P), and Pinch (N) in the top center bar.",
-      "Press 1–4 for Iso, Top, Side, and Front views, or click Focus to recenter.",
-      "Use Subdiv Planes inside the bottom dock to refine bowl depth and handle taper.",
+      "Click 01 Stock in the top bar to tune root, mid, and tip branch diameters plus auto-skim pass.",
+      "Inspect exact screw-hole coordinates and bright-red clearance warning zones before designing inside the billet.",
+      "Use Bay to place multiple G54–G59 blanks across the T-slot table.",
     ],
   },
   {
-    id: "material",
+    id: "sculpt",
     index: "02",
-    title: "Paper, Wood & Grain Stress",
+    title: "02 Vector 2D & 03 3D Quad Sculpt",
     summary:
-      "Inspect proportions in matte cotton-paper ink or real hardwood PBR — with live Hankinson bending stress layered directly on the wood.",
+      "Top and Front 2D Bézier edits propagate 1:1 into a pole-free Catmull-Clark subdivided quad mesh with crisp parallel and contour-iso line textures.",
     tips: [
-      "Toggle Grain Stress right on the wood swatches bar or press W at any time.",
-      "Open Stress & Grain in the bottom dock to tune grain angle (-45°..+45°), load, fibers, and MOR safety factor.",
-      "Lower the dock opacity slider for frosted crystal or acrylic-encased wood inspection.",
+      "Toggle 02 Vector to refine Top outline and Front elevation thickness, tip lift, and bowl depth.",
+      "In 03 Sculpt, tune Subdiv Planes, Remesh density, and line texture spacing, angle, wave, and iso rings.",
+      "Press 1–4 for Iso, Top, Side, and Front views, or click Focus to recenter.",
     ],
   },
   {
-    id: "bay",
+    id: "sim",
     index: "03",
-    title: "Table Bay & Safety",
+    title: "04 Simulate & Optimize",
     summary:
-      "Manage multi-origin G54–G59 wood blanks, custom CNC bits with stickout, and pre-flight safety interlocks before cutting.",
+      "Check structural safety before machining using Euler-Bernoulli stress, Hankinson wood grain angle, and real-time material optimization.",
     tips: [
-      "Click Bay to add, arrange, or drag blanks on the T-slot table (hold Shift for free drag).",
-      "Assign custom router bits with stickout length to catch cantilever deflection and clamp hits early.",
-      "Open Safety to clear automated interlocks and sign off the pre-flight checklist.",
+      "Click 04 Sim to overlay stress heatmaps across real hardwood PBR finishes.",
+      "Adjust grain angle (-45°..+45°), applied load, and safety factor targets.",
+      "Use the Remesh & Planes tools to add neck thickness or drop unnecessary mass.",
     ],
   },
   {
-    id: "shortcuts",
+    id: "export",
     index: "04",
-    title: "Shortcuts & Batch Export",
+    title: "05 Mach3 CAM & 06 Export Pack",
     summary:
-      "Move swiftly between camera angles, inspection modes, and fabrication exports without hunting through menus.",
+      "Verify corner L-clamp screw collisions in 3D and G-code, then export the complete organized process bundle for your workshop.",
     tips: [
-      "Run Mach3 for layer-by-layer trace, collision beacons, and one-click Auto-Avoid clamps.",
-      "Export single or combined G54–G59 batch programs with M0 pauses, dwell times, and spindle ramps.",
+      "Click 05 CAM for Mach3 feeds/speeds, screw collision checks, and Seq A/B .tap files with warning comments.",
+      "Click 06 Export to download binary .stl, .obj, .3mf, both SVG/DXF diagrams, G-code, PDF shop sheet, and the .zip pack.",
       "Press ? anytime to reopen this guide and shortcut reference.",
     ],
   },

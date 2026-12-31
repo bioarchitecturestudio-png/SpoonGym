@@ -53,7 +53,10 @@ export interface CuttingSimHandles {
   semiRgb: [number, number, number];
   finishRgb: [number, number, number];
   cutoutRgb: [number, number, number];
+  holeRgb: [number, number, number];
+  carveRgb: [number, number, number];
   freshRgb: [number, number, number];
+  finishSheenBoost: number;
   // Incremental playback state
   appliedMoveIndex: number;
   totalStockVolMm3: number;
@@ -359,14 +362,18 @@ export function createCuttingSim3DGroup(
   stockGeo.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2));
   stockGeo.setIndex(indices);
 
-  // Build harmonized hardwood color palette per cutting pass
+  // Build harmonized hardwood color palette distinguishing rough vs mirror-finish surface quality
   const baseRgb = hexToLinearRgb(wood.swatchHex);
+  const scallopUm = Math.max(2, program.avgScallopUm || 24);
+  const finishSheenBoost = Math.max(0.28, Math.min(0.86, 1.0 - scallopUm / 95));
   const rawRgb = mixRgb(baseRgb, [0.42, 0.36, 0.32], isWarmMineral ? 0.28 : 0.16);
-  const roughRgb = mixRgb(baseRgb, [0.78, 0.56, 0.34], 0.36);
-  const semiRgb = mixRgb(baseRgb, [0.88, 0.72, 0.54], 0.44);
-  const finishRgb = mixRgb(baseRgb, [0.96, 0.88, 0.76], 0.56);
-  const cutoutRgb = mixRgb(baseRgb, [0.18, 0.14, 0.12], 0.35);
-  const freshRgb = mixRgb(finishRgb, [1.0, 0.94, 0.8], 0.65);
+  const roughRgb = mixRgb(baseRgb, [0.76, 0.48, 0.22], 0.42); // Coarser warm matte roughing steps
+  const semiRgb = mixRgb(baseRgb, [0.85, 0.68, 0.46], 0.46);  // Intermediate semi-finish
+  const finishRgb = mixRgb(baseRgb, [0.98, 0.94, 0.86], finishSheenBoost * 0.72); // Bright burnished mirror finish
+  const cutoutRgb = mixRgb(baseRgb, [0.18, 0.14, 0.12], 0.42);
+  const holeRgb = mixRgb(baseRgb, [0.12, 0.22, 0.24], 0.45);
+  const carveRgb = mixRgb(baseRgb, [0.09, 0.06, 0.04], 0.72); // Deep crisp V-carve contrast
+  const freshRgb = mixRgb(finishRgb, [1.0, 0.96, 0.84], 0.72);
 
   const woodTexture = createProceduralWoodGrainTexture(
     wood.swatchHex,
@@ -483,7 +490,10 @@ export function createCuttingSim3DGroup(
     semiRgb,
     finishRgb,
     cutoutRgb,
+    holeRgb,
+    carveRgb,
     freshRgb,
+    finishSheenBoost,
     appliedMoveIndex: -1,
     totalStockVolMm3,
     cellAreaMm2,
@@ -653,6 +663,8 @@ function syncGeometryFromHeightfield(h: CuttingSimHandles): number {
     else if (p === 2) rgb = h.semiRgb;
     else if (p === 3) rgb = h.finishRgb;
     else if (p === 4) rgb = h.cutoutRgb;
+    else if (p === 5) rgb = h.holeRgb;
+    else if (p === 6) rgb = h.carveRgb;
 
     // Subtle 4-neighbor heightfield ambient occlusion & ridge highlight for crisp carving readability
     const ix = i % nx;
@@ -663,7 +675,10 @@ function syncGeometryFromHeightfield(h: CuttingSimHandles): number {
     const hU = heights[Math.min(nz - 1, iz + 1) * nx + ix];
     const avgN = (hL + hR + hD + hU) * 0.25;
     const laplacian = (hy - avgN) * (h.isSeqB ? -1 : 1);
-    const aoMul = Math.max(0.76, Math.min(1.16, 1.0 + laplacian * 0.095));
+    // Roughing exaggerates micro-step shadow texture; mirror finish smooths it out cleanly
+    const roughGrain = p === 1 ? ((ix + iz) % 2 === 0 ? 0.92 : 1.06) : p === 3 ? 1.0 + h.finishSheenBoost * 0.08 : 1.0;
+    const aoStrength = p === 3 ? 0.065 : p === 1 ? 0.14 : 0.095;
+    const aoMul = Math.max(0.74, Math.min(1.18, (1.0 + laplacian * aoStrength) * roughGrain));
     rgb = [
       Math.min(1, rgb[0] * aoMul),
       Math.min(1, rgb[1] * aoMul),

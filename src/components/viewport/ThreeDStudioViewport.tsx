@@ -6,7 +6,6 @@ import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUnifo
 import {
   CockpitFocusPreset,
   DesignState,
-  GrowthExpansionZone,
   PatternVisualStyle,
   RemeshMode,
   SubdividingPlane,
@@ -145,13 +144,20 @@ import { LocalFabricationAssistantHUD } from "../common/LocalFabricationAssistan
 import {
   buildGcodeToolpathProgram,
   DEFAULT_GCODE_PASS_VISIBILITY,
+  DEFAULT_GCODE_PRECISION_CONFIG,
   GcodeFinishStrategy,
   GcodeOriginMode,
   GcodePassVisibility,
   GcodePostProcessor,
+  GcodePrecisionConfig,
   GcodeProgram,
   GcodeSequence,
 } from "../../analysis/gcodeToolpathEngine";
+import {
+  CncLabTab,
+  CncPrecisionLabModal,
+} from "../common/CncPrecisionLabModal";
+import { useLanguage } from "../../state/useLanguage";
 import {
   createGcodePreview3DGroup,
   GcodeColorMode,
@@ -159,6 +165,7 @@ import {
   syncGcodeCollisionMarkers,
   updateGcodePreviewProgress,
 } from "../../geometry/gcodePreview3D";
+import { syncClampScrewCollisionHighlight } from "../../geometry/clampScrewZones3D";
 import {
   applyFeedOverrideToProgram,
   autoAvoidClampCollisions,
@@ -218,6 +225,7 @@ import {
   disposeObjectTree,
   getToolActionMeta,
   normalizeSingleStockTableSetup,
+  setActiveStockClampsVisible,
   setTableItemLocalPosition,
   ToolActionMeta,
 } from "../../geometry/tableCustomItems3D";
@@ -245,8 +253,6 @@ import {
   Layers,
   Minimize2,
   Activity,
-  Play,
-  Pause,
   Grid3x3,
   Minus,
   Sparkles,
@@ -325,7 +331,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     compareMode,
     setCompareHistoryNodeId,
     setCompareMode,
+    pipelineJumpRequest,
   } = useDesignStore();
+  const { language } = useLanguage();
+  const isEsUi = language === "es";
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -390,9 +399,6 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   const [dockTab, setDockTab] = useState<"moods" | "patterns" | "stress" | "render" | "planes" | "remesh">("moods");
   const [selectedCpId, setSelectedCpId] = useState<string | null>("cp_neck");
   const [stressConfig, setStressConfig] = useState<StressSimulationConfig>(DEFAULT_STRESS_CONFIG);
-
-  // Differential Growth Live Animation State
-  const [growthPlaying, setGrowthPlaying] = useState(false);
 
   // 3D Annotations & Live Fabrication Metrics State
   const [showAnnotations, setShowAnnotations] = useState(false);
@@ -544,6 +550,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     proceed: () => void;
   } | null>(null);
   const [showToolboxStrip, setShowToolboxStrip] = useState(true);
+  const [cncLabOpen, setCncLabOpen] = useState(false);
+  const [cncLabTab, setCncLabTab] = useState<CncLabTab>("cam");
+  const [gcodePrecision, setGcodePrecision] = useState<GcodePrecisionConfig>(
+    DEFAULT_GCODE_PRECISION_CONFIG
+  );
   const [hoveredTableItem, setHoveredTableItem] = useState<{
     key: string;
     category?: string;
@@ -1117,9 +1128,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         originMode: gcodeOriginMode,
         originCode: activeStock?.originCode ?? "G54",
         clampStyle: activeStock?.clampStyle ?? "corner_l",
+        clampConfig: activeStock?.clampConfig,
         stockLabel: activeStock?.name ?? "Primary Billet",
         stickoutMm: activeStock?.machining?.stickoutMm ?? cncInput.stickoutMm ?? 22,
         dustCollector: activeStock?.machining?.dustCollectorOn ?? gcodeDustCollector,
+        precision: gcodePrecision,
       }
     );
   }, [
@@ -1135,8 +1148,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     gcodeFinishStrategy,
     gcodeOriginMode,
     gcodeDustCollector,
+    gcodePrecision,
     activeStock?.originCode,
     activeStock?.clampStyle,
+    activeStock?.clampConfig,
     activeStock?.name,
     activeStock?.machining?.stickoutMm,
     activeStock?.machining?.dustCollectorOn,
@@ -1166,9 +1181,20 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       importedGcodeRaw ? undefined : design.parameters,
       importedGcodeRaw ? undefined : design.topGeometry,
       activeStock?.clampStyle ?? "corner_l",
-      activeStickoutMm
+      activeStickoutMm,
+      activeStock?.clampConfig,
+      activeStock?.branchScan
     );
-  }, [gcodeProgram, importedGcodeRaw, design.parameters, design.topGeometry, activeStock?.clampStyle, activeStickoutMm]);
+  }, [
+    gcodeProgram,
+    importedGcodeRaw,
+    design.parameters,
+    design.topGeometry,
+    activeStock?.clampStyle,
+    activeStock?.clampConfig,
+    activeStock?.branchScan,
+    activeStickoutMm,
+  ]);
 
   const liveClampCollision = useMemo(() => {
     if (!showGcodePreview || !gcodeProgram || gcodeProgram.moves.length === 0) return null;
@@ -1179,13 +1205,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       gcodeProgram.toolDiaMm,
       gcodeProgram.sequence,
       activeStock?.clampStyle ?? gcodeProgram.clampStyle ?? "corner_l",
-      activeStickoutMm
+      activeStickoutMm,
+      activeStock?.clampConfig
     );
   }, [
     showGcodePreview,
     gcodeProgram,
     gcodeIndex,
     activeStock?.clampStyle,
+    activeStock?.clampConfig,
     activeStickoutMm,
   ]);
 
@@ -2712,7 +2740,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     woodStressMatRef.current = null;
     acrylicShellMatsRef.current = {};
 
-    const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry);
+    const meshData = buildFastSculptSpoonMesh(design.parameters, design.topGeometry, design.frontGeometry);
     setSpoonMidX((prev) => (Math.abs(meshData.midX - prev) > 0.05 ? meshData.midX : prev));
     const activeFinish = design.displaySettings.renderStyle || "wood_walnut";
     const palette = WOOD_FINISH_PALETTE[activeFinish] || WOOD_FINISH_PALETTE.wood_walnut;
@@ -3307,6 +3335,7 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     sceneReadyTick,
     design.parameters,
     design.topGeometry,
+    design.frontGeometry,
     design.displaySettings.renderStyle,
     reviewMode,
     isLightStage,
@@ -3364,7 +3393,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
 
     const ghostData = buildFastSculptSpoonMesh(
       cmpNode.design.parameters,
-      cmpNode.design.topGeometry
+      cmpNode.design.topGeometry,
+      cmpNode.design.frontGeometry
     );
     const ghostGroup = new THREE.Group();
     ghostGroup.name = "spoon_branch_compare_ghost";
@@ -3519,7 +3549,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       cncInput.toolType,
       isLightStage,
       isWarmMineral,
-      gcodeColorMode
+      gcodeColorMode,
+      activeStock?.branchScan,
+      activeStock?.clampConfig
     );
     root.add(handles.group);
     gcodeHandlesRef.current = handles;
@@ -3547,6 +3579,8 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     isLightStage,
     isWarmMineral,
     gcodeColorMode,
+    activeStock?.branchScan,
+    activeStock?.clampConfig,
     requestRender,
   ]);
 
@@ -3595,12 +3629,29 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
   useEffect(() => {
     const handles = gcodeHandlesRef.current;
     if (!handles || !showGcodePreview) return;
-    syncGcodeCollisionMarkers(handles, gcodeCollisionReport, showCollisionMarkers, gcodeProgram);
+    syncGcodeCollisionMarkers(
+      handles,
+      gcodeCollisionReport,
+      showCollisionMarkers,
+      gcodeProgram,
+      liveClampCollision
+        ? { clampId: liveClampCollision.clampId, state: liveClampCollision.state }
+        : null
+    );
+    syncClampScrewCollisionHighlight(
+      handles.group,
+      showCollisionMarkers ? gcodeCollisionReport?.collidingScrewIds ?? [] : []
+    );
     requestRender();
-  }, [gcodeCollisionReport, showCollisionMarkers, gcodeProgram, gcodeColorMode, showGcodePreview, requestRender]);
+  }, [gcodeCollisionReport, liveClampCollision, showCollisionMarkers, gcodeProgram, gcodeColorMode, showGcodePreview, requestRender]);
 
-  // 6b2. Sync real-time visual collision tint & boundary cages on active stock physical table clamps
+  // 6b2. Hide duplicate physical table clamps during G-code simulation and sync collision tinting when inactive
   useEffect(() => {
+    setActiveStockClampsVisible(
+      tableBayGroupRef.current,
+      activeStock?.id ?? null,
+      !showGcodePreview
+    );
     applyTableClampCollisionVisuals(
       tableBayGroupRef.current,
       activeStock?.id ?? null,
@@ -3608,7 +3659,11 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       liveClampCollision
         ? { clampId: liveClampCollision.clampId, state: liveClampCollision.state }
         : null,
-      showGcodePreview && showCollisionMarkers
+      !showGcodePreview && showCollisionMarkers
+    );
+    syncClampScrewCollisionHighlight(
+      tableBayGroupRef.current,
+      !showGcodePreview && showCollisionMarkers ? gcodeCollisionReport?.collidingScrewIds ?? [] : []
     );
     requestRender();
   }, [
@@ -3840,8 +3895,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
       activeToolActionsRef.current
     );
     root.add(bay);
+    setActiveStockClampsVisible(root, activeStock?.id ?? null, !showGcodePreview);
     requestRender();
-  }, [sceneReadyTick, tableSetup, isLightStage, isWarmMineral, requestRender]);
+  }, [sceneReadyTick, tableSetup, isLightStage, isWarmMineral, activeStock?.id, showGcodePreview, requestRender]);
 
   // 7f-b. Zero-rebuild sync of active bench tool highlight rings when switching menus
   useEffect(() => {
@@ -4024,21 +4080,25 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
     };
   }, [showAnnotations, allAnnotations]);
 
-  // 9. Differential Growth Step Animation Timer
+  // 9. Handle top-bar & helper 01-06 pipeline jumps cleanly
   useEffect(() => {
-    if (!growthPlaying) return;
-    if (patternCfg.mode !== "differential_growth" && patternCfg.mode !== "hybrid") {
-      setGrowthPlaying(false);
-      return;
+    if (!pipelineJumpRequest) return;
+    if (pipelineJumpRequest.target === "stock") {
+      setCncLabTab("clamps");
+      setCncLabOpen(true);
+    } else if (pipelineJumpRequest.target === "cam") {
+      setCncLabTab("cam");
+      setCncLabOpen(true);
+    } else if (pipelineJumpRequest.target === "sim") {
+      setReviewMode("stress");
+      setDockTab("stress");
+      setDockOpen(true);
+    } else if (pipelineJumpRequest.target === "sculpt") {
+      setReviewMode((prev) => (prev === "stress" ? "pbr" : prev));
+      setDockTab("patterns");
+      setDockOpen(true);
     }
-    const maxSteps = Math.max(16, Math.min(60, patternCfg.growthMaxSteps ?? 44));
-    const timer = window.setInterval(() => {
-      const cur = designRef.current.parameters.surfacePattern?.growthIterations ?? 1;
-      const next = cur >= maxSteps ? 2 : cur + 1;
-      updateSurfacePattern({ growthIterations: next });
-    }, 150);
-    return () => window.clearInterval(timer);
-  }, [growthPlaying, patternCfg.mode, patternCfg.growthMaxSteps, updateSurfacePattern]);
+  }, [pipelineJumpRequest]);
 
   const setCameraPreset = useCallback(
     (preset: "iso" | "top" | "side" | "front") => {
@@ -5062,10 +5122,9 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
-                        { id: "parallel", label: "Parallel" },
-                        { id: "differential_growth", label: "Diff Growth" },
-                        { id: "contour_iso", label: "Topo Iso" },
-                        { id: "hybrid", label: "Hybrid" },
+                        { id: "parallel", label: "Parallel Lines" },
+                        { id: "contour_iso", label: "Contour Iso" },
+                        { id: "hybrid", label: "Hybrid Lines" },
                         { id: "none", label: "Off" },
                       ] as Array<{ id: SurfacePatternMode; label: string }>
                     ).map((m) => (
@@ -5178,10 +5237,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                       <span>{patternResult.polylines2D.length} paths</span>
                       <span aria-hidden="true">·</span>
                       <span>{patternResult.stats.totalPathLengthMm} mm</span>
-                      {patternResult.stats.growthNodeCount > 0 && (
+                      {patternResult.stats.isoCount > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{patternResult.stats.growthNodeCount} growth pts</span>
+                          <span>{patternResult.stats.isoCount} iso rings</span>
                         </>
                       )}
                     </div>
@@ -5243,27 +5302,19 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                   </label>
                   <label className="space-y-0.5">
                     <div className={`flex justify-between text-[9.5px] ${hudMuted}`}>
-                      <span>ISO / GROW</span>
+                      <span>ISO RINGS</span>
                       <span className="tabular-nums font-bold">
-                        {patternCfg.mode === "contour_iso"
-                          ? `${patternCfg.isoRingCount ?? 7}r`
-                          : patternCfg.growthIterations}
+                        {patternCfg.isoRingCount ?? 7}r
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={patternCfg.mode === "contour_iso" ? "2" : "8"}
-                      max={patternCfg.mode === "contour_iso" ? "14" : "44"}
-                      step={patternCfg.mode === "contour_iso" ? "1" : "2"}
-                      value={
-                        patternCfg.mode === "contour_iso"
-                          ? patternCfg.isoRingCount ?? 7
-                          : patternCfg.growthIterations
-                      }
+                      min="2"
+                      max="16"
+                      step="1"
+                      value={patternCfg.isoRingCount ?? 7}
                       onChange={(e) =>
-                        patternCfg.mode === "contour_iso"
-                          ? updateSurfacePattern({ isoRingCount: parseInt(e.target.value, 10) })
-                          : updateSurfacePattern({ growthIterations: parseInt(e.target.value, 10) })
+                        updateSurfacePattern({ isoRingCount: parseInt(e.target.value, 10) })
                       }
                       className={`w-full ${hudAccentRange}`}
                     />
@@ -5307,148 +5358,6 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
                     />
                   </label>
                 </div>
-
-                {/* Row 4: Animated Differential Growth Engine Controls */}
-                {(patternCfg.mode === "differential_growth" || patternCfg.mode === "hybrid") && (
-                  <div className={`pt-2 border-t space-y-2 ${hudDivider}`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => setGrowthPlaying((p) => !p)}
-                          className={`px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase flex items-center gap-1 ${
-                            growthPlaying ? hudChipOn : hudChipOff
-                          }`}
-                          title="Animate differential growth expansion steps"
-                        >
-                          {growthPlaying ? (
-                            <Pause className="w-2.5 h-2.5" />
-                          ) : (
-                            <Play className="w-2.5 h-2.5" />
-                          )}
-                          <span>{growthPlaying ? "Pause Growth" : "Animate"}</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            setGrowthPlaying(false);
-                            updateSurfacePattern({ growthIterations: 2 });
-                          }}
-                          className={`p-1 rounded border ${hudChipOff}`}
-                          title="Reset growth to seed ring"
-                        >
-                          <RotateCcw className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className={`text-[8.5px] uppercase tracking-wider mr-0.5 ${hudMuted}`}>
-                          Expand Zone
-                        </span>
-                        {(
-                          [
-                            { id: "auto", label: "Auto" },
-                            { id: "bowl_center", label: "Bowl Ctr" },
-                            { id: "bowl_rim", label: "Bowl Rim" },
-                            { id: "neck_bridge", label: "Neck" },
-                            { id: "handle_spine", label: "Handle" },
-                            { id: "dual_island", label: "Dual" },
-                          ] as Array<{ id: GrowthExpansionZone; label: string }>
-                        ).map((ez) => (
-                          <button
-                            key={ez.id}
-                            onClick={() => updateSurfacePattern({ growthExpansionZone: ez.id })}
-                            className={`px-1.5 py-0.5 rounded border text-[8.5px] font-bold uppercase ${
-                              (patternCfg.growthExpansionZone || "auto") === ez.id
-                                ? hudChipOn
-                                : hudChipOff
-                            }`}
-                          >
-                            {ez.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1.5">
-                      <label className="space-y-0.5">
-                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
-                          <span>GROWTH STEPS</span>
-                          <span className="tabular-nums font-bold">
-                            {patternCfg.growthIterations}/{patternCfg.growthMaxSteps ?? 44}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="1"
-                          max={patternCfg.growthMaxSteps ?? 44}
-                          step="1"
-                          value={Math.min(patternCfg.growthIterations, patternCfg.growthMaxSteps ?? 44)}
-                          onChange={(e) => {
-                            setGrowthPlaying(false);
-                            updateSurfacePattern({ growthIterations: parseInt(e.target.value, 10) });
-                          }}
-                          className={`w-full ${hudAccentRange}`}
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
-                          <span>MAX STEPS</span>
-                          <span className="tabular-nums font-bold">
-                            {patternCfg.growthMaxSteps ?? 44}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="16"
-                          max="60"
-                          step="2"
-                          value={patternCfg.growthMaxSteps ?? 44}
-                          onChange={(e) =>
-                            updateSurfacePattern({ growthMaxSteps: parseInt(e.target.value, 10) })
-                          }
-                          className={`w-full ${hudAccentRange}`}
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
-                          <span>DENSITY</span>
-                          <span className="tabular-nums font-bold">
-                            {patternCfg.growthDensity.toFixed(2)}×
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0.5"
-                          max="2.0"
-                          step="0.05"
-                          value={patternCfg.growthDensity}
-                          onChange={(e) =>
-                            updateSurfacePattern({ growthDensity: parseFloat(e.target.value) })
-                          }
-                          className={`w-full ${hudAccentRange}`}
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <div className={`flex justify-between text-[9px] ${hudMuted}`}>
-                          <span>GROWTH RATE</span>
-                          <span className="tabular-nums font-bold">
-                            {(patternCfg.growthRate ?? 1.0).toFixed(2)}×
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0.4"
-                          max="1.8"
-                          step="0.05"
-                          value={patternCfg.growthRate ?? 1.0}
-                          onChange={(e) =>
-                            updateSurfacePattern({ growthRate: parseFloat(e.target.value) })
-                          }
-                          className={`w-full ${hudAccentRange}`}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 
@@ -6675,7 +6584,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           onChangeColorMode={(mode) => setGcodeColorMode(mode)}
           onToggleLoop={() => setGcodeLoopPlayback((v) => !v)}
           onToggleVisibility={(key) =>
-            setGcodeVisibility((prev) => ({ ...prev, [key]: !prev[key] }))
+            setGcodeVisibility((prev) => ({
+              ...prev,
+              [key]: key === "flipJig" ? !(prev.flipJig ?? prev.clamps) : !prev[key],
+            }))
           }
           onFitStock={handleFitGcodeStock}
           onResetCut={handleResetCut}
@@ -6793,11 +6705,16 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           }
           collisionErrorCount={gcodeCollisionReport?.errorCount ?? 0}
           clampHitCount={gcodeCollisionReport?.clampHits ?? 0}
+          collisionReport={gcodeCollisionReport}
           visibleStockCount={visibleStockCount}
           onAutoAvoidClamps={handleAutoAvoidClamps}
           woodFeedSafety={woodFeedSafety}
           onAutoTuneFeeds={handleAutoTuneFeeds}
           onExportBatch={handleExportBatchGcode}
+          onOpenPrecisionLab={(t) => {
+            setCncLabTab(t ?? "cam");
+            setCncLabOpen(true);
+          }}
           onRequestExport={(proceed) => {
             if (safetySummary.readyToCut) {
               proceed();
@@ -7029,6 +6946,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           onTriggerToolAction={triggerVirtualToolAction}
           activeToolActions={activeToolActions}
           onOpenBatchExport={() => setShowBatchExportModal(true)}
+          onOpenPrecisionLab={(t) => {
+            setCncLabTab(t);
+            setCncLabOpen(true);
+          }}
           onClose={() => setShowTableBay(false)}
         />
       )}
@@ -7159,6 +7080,154 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
         />
       )}
 
+      {/* Precision CNC Digital Fabrication Lab (Mach3 Multi-Op, 3D Branch Scanner & Plywood Clamp Generator) */}
+      <CncPrecisionLabModal
+        isOpen={cncLabOpen}
+        initialTab={cncLabTab}
+        precision={gcodePrecision}
+        program={gcodeProgram}
+        sequence={gcodeSequence}
+        onChangeSequence={(seq) => {
+          setGcodePlaying(false);
+          setGcodeSequence(seq);
+          setGcodeIndex(0);
+          setShowGcodePreview(true);
+        }}
+        projectName={design.name || "spoon"}
+        spoonLengthMm={fabMetrics.overallLengthMm || design.parameters.overallLength || 220}
+        spoonWidthMm={fabMetrics.bowlWidthMm || design.parameters.bowlWidth || 46}
+        spoonThicknessMm={fabMetrics.handleThicknessMm || 16}
+        spoonVolumeCm3={fabMetrics.volumeCm3 || 28}
+        woodName={woodFeedSafety.woodName}
+        woodDensityGcm3={
+          (getWoodStructuralRecord(cncInput.woodId || "wood_walnut").densityKgM3 || 640) / 1000
+        }
+        isLightStage={isLightStage}
+        collisionReport={gcodeCollisionReport}
+        onChangePrecision={(next) => {
+          setGcodePrecision(next);
+          if (next.multiToolMode) {
+            setGcodePostProcessor("mach3");
+          }
+        }}
+        onSendScannedStockToTable={(vol, branchP) => {
+          const newId = `stock_scan_${Date.now()}`;
+          const newStock = {
+            id: newId,
+            name:
+              vol.source === "parametric"
+                ? isEsUi
+                  ? `Rama Ø${Math.round(vol.recommendedClampDiaMm)}mm`
+                  : `Branch Ø${Math.round(vol.recommendedClampDiaMm)}mm`
+                : vol.fileName || "3D Scan Stock",
+            woodId: cncInput.woodId || "wood_walnut",
+            lengthMm: Math.round(vol.lengthMm),
+            widthMm: Math.round(vol.widthMm),
+            thicknessMm: Math.max(14, Math.round(vol.thicknessMm)),
+            offsetX: 0,
+            offsetZ: 0,
+            rotationDeg: 0,
+            isActive: true,
+            visible: true,
+            originCode: "G54" as const,
+            clampStyle: "corner_l" as const,
+            clampConfig: {
+              plywoodThicknessMm: 18 as const,
+              screwInsetMm: 18,
+              screwDepthMm: 20,
+              includeGusset: true,
+              cylindricalBark: true,
+            },
+            branchScan: {
+              source: vol.source,
+              fileName: vol.fileName,
+              startDiaMm: branchP.startDiaMm,
+              midDiaMm: branchP.midDiaMm,
+              endDiaMm: branchP.endDiaMm,
+              bowMm: branchP.bowMm,
+              barkFlatMm: branchP.barkFlatMm,
+              spoonOffsetXMm: branchP.spoonOffsetXMm ?? 0,
+              spoonOffsetZMm: branchP.spoonOffsetZMm ?? 0,
+              spoonRotDeg: branchP.spoonRotDeg ?? 0,
+              volumeCm3: vol.volumeCm3,
+              surfaceAreaCm2: vol.surfaceAreaCm2,
+              fitOk: vol.fitOk,
+              minMarginMm: Math.min(vol.minMarginXMm, vol.minMarginWMm, vol.minMarginTMm),
+              wastePct: vol.wastePct,
+            },
+          };
+          updateTableSetup({
+            ...tableSetup,
+            stocks: [
+              ...tableSetup.stocks.map((s) => ({ ...s, isActive: false })),
+              newStock,
+            ],
+          });
+        }}
+        onApplyClampConfigToTable={(cfg) => {
+          const active = tableSetup.stocks.find((s) => s.isActive);
+          if (active) {
+            updateTableSetup({
+              ...tableSetup,
+              stocks: tableSetup.stocks.map((s) =>
+                s.id === active.id
+                  ? {
+                      ...s,
+                      lengthMm: Math.max(100, Math.round(cfg.stockLengthMm)),
+                      widthMm: Math.max(40, Math.round(cfg.stockWidthMm)),
+                      thicknessMm: Math.max(14, Math.round(cfg.stockThicknessMm)),
+                      clampStyle: "corner_l" as const,
+                      clampConfig: {
+                        plywoodThicknessMm: cfg.plywoodThicknessMm,
+                        screwInsetMm: cfg.screwInsetMm,
+                        screwDepthMm: cfg.screwDepthMm,
+                        includeGusset: cfg.includeGusset,
+                        cylindricalBark: cfg.cylindricalBark,
+                      },
+                    }
+                  : s
+              ),
+            });
+          } else {
+            updateTableSetup({
+              ...tableSetup,
+              stocks: [
+                ...tableSetup.stocks,
+                {
+                  id: `stock_lclamp_${Date.now()}`,
+                  name: cfg.cylindricalBark
+                    ? isEsUi
+                      ? `Rama c/ L-Clamp ${cfg.plywoodThicknessMm}mm`
+                      : `Bark Stock (${cfg.plywoodThicknessMm}mm L-Clamp)`
+                    : isEsUi
+                    ? `Stock L-Clamp ${cfg.plywoodThicknessMm}mm`
+                    : `Stock (${cfg.plywoodThicknessMm}mm L-Clamp)`,
+                  woodId: cncInput.woodId || "wood_walnut",
+                  lengthMm: Math.max(100, Math.round(cfg.stockLengthMm)),
+                  widthMm: Math.max(40, Math.round(cfg.stockWidthMm)),
+                  thicknessMm: Math.max(14, Math.round(cfg.stockThicknessMm)),
+                  offsetX: 0,
+                  offsetZ: 0,
+                  rotationDeg: 0,
+                  isActive: true,
+                  visible: true,
+                  originCode: "G54" as const,
+                  clampStyle: "corner_l" as const,
+                  clampConfig: {
+                    plywoodThicknessMm: cfg.plywoodThicknessMm,
+                    screwInsetMm: cfg.screwInsetMm,
+                    screwDepthMm: cfg.screwDepthMm,
+                    includeGusset: cfg.includeGusset,
+                    cylindricalBark: cfg.cylindricalBark,
+                  },
+                },
+              ],
+            });
+          }
+        }}
+        onClose={() => setCncLabOpen(false)}
+      />
+
       {/* Live Toolbox Perimeter Readout Strip (shows active CNC tool & spoon quick-access menus around the table) */}
       {showToolboxStrip && !showGcodePreview && !showBatchExportModal && (
         <div
@@ -7171,10 +7240,10 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           <button
             onClick={() => setShowTableBay(true)}
             className="text-left hover:opacity-100 opacity-90 transition-opacity"
-            title="Click to configure active CNC tool, stock & clamps"
+            title={isEsUi ? "Configurar fresa CNC, madera y prensas" : "Click to configure active CNC tool, stock & clamps"}
           >
             <div className={`text-[7px] uppercase font-bold ${isLightStage ? "text-[#8a5b3c]" : "text-amber-300/90"}`}>
-              Toolbox · {(cncInput.toolType || "end_mill").replace("_", " ")}
+              {isEsUi ? "Caja" : "Toolbox"} · {(cncInput.toolType || "end_mill").replace("_", " ")}
             </div>
             <div className="font-bold">
               Ø{(cncInput.toolDiameterMm || 3.175).toFixed(2)}mm · {cncInput.flutes || 2}F · {cncInput.rpm || 16000} RPM · {cncInput.feedMmMin || 1200} mm/min
@@ -7184,12 +7253,15 @@ export const ThreeDStudioViewport: React.FC<ThreeDStudioViewportProps> = ({
           <div className="flex items-center gap-1">
             {(
               [
-                { label: "Stock", onClick: () => openSmartTagMenuRef.current("stock") },
-                { label: "Clamps", onClick: () => openSmartTagMenuRef.current("clamp") },
-                { label: "Hole", onClick: () => openSmartTagMenuRef.current("hole") },
-                { label: "Pattern", onClick: () => openSmartTagMenuRef.current("pattern") },
-                { label: "Text", onClick: () => openSmartTagMenuRef.current("engraving") },
-                { label: "Edges", onClick: () => openSmartTagMenuRef.current("edge") },
+                { label: isEsUi ? "Madera" : "Stock", onClick: () => openSmartTagMenuRef.current("stock") },
+                { label: isEsUi ? "Prensas" : "Clamps", onClick: () => openSmartTagMenuRef.current("clamp") },
+                { label: isEsUi ? "Orificio" : "Hole", onClick: () => openSmartTagMenuRef.current("hole") },
+                { label: isEsUi ? "Patrón" : "Pattern", onClick: () => openSmartTagMenuRef.current("pattern") },
+                { label: isEsUi ? "Texto" : "Text", onClick: () => openSmartTagMenuRef.current("engraving") },
+                { label: isEsUi ? "Bordes" : "Edges", onClick: () => openSmartTagMenuRef.current("edge") },
+                { label: isEsUi ? "Mach3 Lab" : "Mach3 Lab", onClick: () => { setCncLabTab("cam"); setCncLabOpen(true); } },
+                { label: isEsUi ? "Rama 3D" : "Scan 3D", onClick: () => { setCncLabTab("scanner"); setCncLabOpen(true); } },
+                { label: isEsUi ? "Triplay" : "Ply Clamps", onClick: () => { setCncLabTab("clamps"); setCncLabOpen(true); } },
               ] as const
             ).map((q) => (
               <button

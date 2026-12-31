@@ -2,6 +2,11 @@ import * as THREE from "three";
 import { DesignParameters, GeometryPath, WoodFinish, HolePerforationItem, HandleCustomization } from "../types/design";
 import { sampleGeometryPath } from "./bezier";
 import { evaluateCutterAt } from "./spoonConcavity";
+import {
+  buildPoleFreeClosedQuadMesh,
+  quadMeshToBufferGeometry,
+  subdivideCatmullClark,
+} from "./quadSubdivEngine";
 
 export interface Spoon3DGeometries {
   mainMeshGeometry: THREE.BufferGeometry;
@@ -204,7 +209,7 @@ function createTopGeometrySampler(
           yTop: halfW,
           yBottom: -halfW,
           yCenter: 0,
-          halfW: Math.max(0.4, halfW),
+          halfW: Math.max(1.25, halfW),
         };
       },
     };
@@ -288,7 +293,7 @@ function createTopGeometrySampler(
     }
 
     const yCenter = (yTop + yBottom) / 2;
-    const halfW = Math.max(0.4, (yTop - yBottom) / 2);
+    const halfW = Math.max(1.25, (yTop - yBottom) / 2);
 
     return {
       x: clampedX,
@@ -330,15 +335,14 @@ export function buildParametricSpoon3D(
     hangingHoleOffset = 18,
   } = params;
 
-  // Optimized grid resolution: 64 longitudinal stations x 28 radial points
-  const segmentsX = 64;
-  const segmentsRadial = 28;
+  // Welded, pole-free all-quad control cage refined by Catmull-Clark subdivision (always >= 1 pass)
+  const baseX = 32;
+  const baseR = 16;
+  const subdivLevels = 1;
 
   const positions: number[] = [];
-  const normals: number[] = [];
   const uvs: number[] = [];
   const stressColors: number[] = [];
-  const indices: number[] = [];
 
   // Top view outline boundary sampler
   const { minX, maxX, sampleAtX } = createTopGeometrySampler(topGeometry, params);
@@ -364,8 +368,8 @@ export function buildParametricSpoon3D(
 
   const slices: SurfaceSlice[] = [];
 
-  for (let i = 0; i <= segmentsX; i++) {
-    const u = i / segmentsX;
+  for (let i = 0; i <= baseX; i++) {
+    const u = i / baseX;
     const x = minX + u * totalLength;
     const boundary = sampleAtX(x);
 
@@ -380,11 +384,9 @@ export function buildParametricSpoon3D(
 
     if (isBowl) {
       const bx = Math.max(0, Math.min(1, distFromTip / Math.max(1, effectiveBowlLength)));
-      // Dish depth reaches peak near center-rear of bowl cavity
       const depthFactor = Math.sin(Math.PI * Math.pow(bx, 0.7));
       cavityDepth = bowlDepth * Math.max(0, depthFactor);
       thickness = Math.max(2.4, wallThickness);
-      // Subtle rim lift at the spoon tip
       spineElevation = (1 - bx) * 2.5;
       stress = 0.2 + (1 - bx) * 0.15;
     } else if (isNeck) {
@@ -393,7 +395,6 @@ export function buildParametricSpoon3D(
       const neckRise = Math.max(4, bowlDepth * 0.3);
       spineElevation = 2.5 * (1 - t) + neckRise * t;
       cavityDepth = 0;
-      // Peak bending stress at neck
       stress = 0.85 + (1 - Math.abs(t - 0.5) * 2) * 0.15;
     } else {
       const handleStart = minX + effectiveBowlLength + neckTransitionLength;
@@ -420,34 +421,48 @@ export function buildParametricSpoon3D(
     });
   }
 
-  // Generate solid 3D manifold geometry by offsetting the top-view defined surface
-  // Three.js Coordinate Alignment:
-  // - X: Longitudinal length (Tip at left -X, Handle at right +X)
-  // - Y: Vertical elevation (Height / Dish cavity depth / Crown)
-  // - Z: Lateral width (Upper flank at -Z, Lower flank at +Z, matching 2D top view orientation)
-  for (let i = 0; i <= segmentsX; i++) {
-    const slice = slices[i];
-    const u = i / segmentsX;
+  const spoonConcavity = params.spoonConcavity;
+  const hasCutter = Boolean(
+    spoonConcavity && spoonConcavity.enabled && spoonConcavity.applyBooleanDifference
+  );
 
-    for (let j = 0; j <= segmentsRadial; j++) {
-      const v = j / segmentsRadial;
-      const theta = v * Math.PI * 2;
-      const cosA = Math.cos(theta); // in [-1, 1]
+  // Generate welded rings with half-step radial offset so vertices never pinch at theta = 0 / PI
+  for (let i = 0; i <= baseX; i++) {
+    const slice = slices[i];
+    const u = i / baseX;
+
+    // FEA stress colors: blue (safe) -> cyan -> green -> yellow -> red (critical)
+    const s = slice.stressFactor;
+    let r = 0;
+    let g = 0;
+    let b = 1;
+    if (s < 0.33) {
+      r = 0;
+      g = s * 3;
+      b = 1 - s * 2;
+    } else if (s < 0.66) {
+      const t = (s - 0.33) * 3;
+      r = t;
+      g = 1;
+      b = 0;
+    } else {
+      const t = (s - 0.66) * 3;
+      r = 1;
+      g = 1 - t;
+      b = 0;
+    }
+
+    for (let j = 0; j < baseR; j++) {
+      const theta = ((j + 0.5) / baseR) * Math.PI * 2;
+      const cosA = Math.cos(theta);
       const sinA = Math.sin(theta);
 
-      // Width across the top-view boundary:
-      // When theta = 0: cosA = 1 => Lateral pos = yTop (Top flank)
-      // When theta = PI: cosA = -1 => Lateral pos = yBottom (Bottom flank)
       const lateralCoord = slice.yCenter + cosA * slice.halfW;
+      const sAbs = Math.sqrt(sinA * sinA + 0.008);
+      const smoothSign = sinA / Math.hypot(sinA, 0.22);
+      const upperMix = 0.5 + 0.5 * (sinA / Math.hypot(sinA, 0.14));
 
       let vertElevation = slice.spineElevation;
-
-      // Closed continuous solid offset of the 2D top-view mid-surface:
-      // Ensures the boundary (theta = 0 and theta = PI and theta = 2*PI) matches the top view outline
-      const spoonConcavity = params.spoonConcavity;
-      const hasCutter = Boolean(
-        spoonConcavity && spoonConcavity.enabled && spoonConcavity.applyBooleanDifference
-      );
 
       if (slice.isBowl && (slice.cavityDepth > 0 || hasCutter)) {
         let isCarvedByCutter = false;
@@ -464,51 +479,28 @@ export function buildParametricSpoon3D(
           }
         }
 
-        if (theta >= 0 && theta <= Math.PI) {
-          // Upper surface: scooped inner dish cavity (reaches deepest at center theta = PI/2)
-          const lateralDish = Math.sin(theta);
-          const innerSag = -slice.cavityDepth * Math.pow(lateralDish, 1.35);
-          let defaultUpper = slice.spineElevation + innerSag;
+        let upperElev = slice.spineElevation - slice.cavityDepth * Math.pow(sAbs, 1.35);
+        let lowerElev =
+          slice.spineElevation -
+          slice.cavityDepth * Math.pow(sAbs, 1.25) -
+          slice.thickness * Math.pow(sAbs, 0.72);
 
-          if (isCarvedByCutter) {
-            const blend = Math.pow(lateralDish, 1.1);
-            const carvedZ = slice.spineElevation + cutterCavityZ * blend;
-            vertElevation = Math.min(defaultUpper, carvedZ);
-          } else {
-            vertElevation = defaultUpper;
-          }
-        } else {
-          // Lower surface: solid offset underneath the bowl
-          // sinL smoothly goes from 0 at PI -> 1 at 3*PI/2 -> 0 at 2*PI
-          const sinL = Math.max(0, -Math.sin(theta));
-          const outerHull = -slice.cavityDepth * Math.pow(sinL, 1.25) - slice.thickness * Math.pow(sinL, 0.72);
-          let defaultLower = slice.spineElevation + outerHull;
-
-          if (isCarvedByCutter) {
-            const blend = Math.pow(sinL, 1.1);
-            const carvedShellZ = slice.spineElevation + cutterShellZ * blend;
-            vertElevation = Math.min(defaultLower, carvedShellZ);
-          } else {
-            vertElevation = defaultLower;
-          }
+        if (isCarvedByCutter) {
+          const blend = Math.pow(sAbs, 1.1);
+          upperElev = Math.min(upperElev, slice.spineElevation + cutterCavityZ * blend);
+          lowerElev = Math.min(lowerElev, slice.spineElevation + cutterShellZ * blend);
         }
+
+        const lipRound = slice.thickness * 0.22 * (1 - Math.abs(sinA)) * smoothSign;
+        vertElevation = lowerElev * (1 - upperMix) + upperElev * upperMix + lipRound;
       } else {
-        // Handle / Neck region: crowned solid cross-section
-        if (theta >= 0 && theta <= Math.PI) {
-          // Upper handle crown
-          const crownSin = Math.sin(theta);
-          vertElevation = slice.spineElevation + (slice.thickness * 0.5) * Math.pow(crownSin, 0.88);
-        } else {
-          // Lower handle underbelly
-          const bellySin = Math.max(0, -Math.sin(theta));
-          vertElevation = slice.spineElevation - (slice.thickness * 0.5) * Math.pow(bellySin, 0.88);
-        }
+        // Smooth crowned handle cross-section with rounded lateral edges
+        vertElevation = slice.spineElevation + smoothSign * (slice.thickness * 0.5) * Math.pow(sAbs, 0.88);
       }
 
-      // Check hanging hole cutout at butt end
       let px = slice.x;
       let py = vertElevation;
-      let pz = -lateralCoord; // Invert Z so +Y of 2D top view aligns with top of screen in 3D top view
+      let pz = -lateralCoord;
 
       if (
         !params.hangingHole?.enabled &&
@@ -519,105 +511,66 @@ export function buildParametricSpoon3D(
         const dx = slice.x - (maxX - hangingHoleOffset);
         const distFromHole = Math.sqrt(dx * dx + lateralCoord * lateralCoord);
         if (distFromHole < hangingHoleDiameter * 0.5) {
-          // Push vertices radially outward around hole rim
           const pushAngle = Math.atan2(lateralCoord, dx);
           pz = -Math.sin(pushAngle) * (hangingHoleDiameter * 0.55);
         }
       }
 
-      // Center model around (0, 0, 0)
-      const centeredX = px - midX;
-      const centeredY = py;
-      const centeredZ = pz;
-
-      positions.push(centeredX, centeredY, centeredZ);
-
-      // Approximate initial normal (will be refined by computeVertexNormals)
-      normals.push(0, sinA, -cosA);
-
-      // UV mapping
-      uvs.push(u, v);
-
-      // FEA stress colors: blue (safe) -> cyan -> green -> yellow -> red (critical)
-      const s = slice.stressFactor;
-      let r = 0;
-      let g = 0;
-      let b = 1;
-      if (s < 0.33) {
-        r = 0;
-        g = s * 3;
-        b = 1 - s * 2;
-      } else if (s < 0.66) {
-        const t = (s - 0.33) * 3;
-        r = t;
-        g = 1;
-        b = 0;
-      } else {
-        const t = (s - 0.66) * 3;
-        r = 1;
-        g = 1 - t;
-        b = 0;
-      }
+      positions.push(px - midX, py, pz);
+      uvs.push(u, Math.acos(Math.max(-1, Math.min(1, cosA))) / Math.PI);
       stressColors.push(r, g, b);
     }
   }
 
-  // Generate quad face indices
-  for (let i = 0; i < segmentsX; i++) {
-    for (let j = 0; j < segmentsRadial; j++) {
-      const a = i * (segmentsRadial + 1) + j;
-      const b = (i + 1) * (segmentsRadial + 1) + j;
-      const c = (i + 1) * (segmentsRadial + 1) + (j + 1);
-      const d = i * (segmentsRadial + 1) + (j + 1);
+  const endCapBulgeMm = Math.min(
+    1.6,
+    Math.max(0.35, Math.min(slices[0].halfW, slices[baseX].halfW) * 0.22)
+  );
+  let qMesh = buildPoleFreeClosedQuadMesh({
+    ringsX: baseX,
+    radialQuads: baseR,
+    positions,
+    uvs,
+    colors: stressColors,
+    endCapBulgeMm,
+  });
 
-      indices.push(a, b, d);
-      indices.push(b, c, d);
-    }
+  for (let lvl = 0; lvl < subdivLevels; lvl++) {
+    qMesh = subdivideCatmullClark(qMesh);
   }
 
-  const mainMeshGeometry = new THREE.BufferGeometry();
-  mainMeshGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  mainMeshGeometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  mainMeshGeometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  mainMeshGeometry.setIndex(indices);
-  mainMeshGeometry.computeVertexNormals();
+  const built = quadMeshToBufferGeometry(qMesh, subdivLevels);
+  const mainMeshGeometry = built.geometry;
+  const stressColorsAttribute = mainMeshGeometry.getAttribute("color") as THREE.Float32BufferAttribute;
 
-  const stressColorsAttribute = new THREE.Float32BufferAttribute(stressColors, 3);
-  mainMeshGeometry.setAttribute("color", stressColorsAttribute);
-
-  // Lightweight outline and wireframe buffers
+  // Lightweight outline and wireframe buffers derived from the subdivided mesh
   let outlineGeometry: THREE.BufferGeometry;
   if (generateOutline) {
     const outlinePositions: number[] = [];
-    const outlineIndices: number[] = [];
     const outlineThickness = 1.2;
 
     const posAttr = mainMeshGeometry.getAttribute("position");
     const normAttr = mainMeshGeometry.getAttribute("normal");
+    const idxAttr = mainMeshGeometry.getIndex()!;
 
     for (let i = 0; i < posAttr.count; i++) {
-      const px = posAttr.getX(i);
-      const py = posAttr.getY(i);
-      const pz = posAttr.getZ(i);
-
-      const nx = normAttr.getX(i);
-      const ny = normAttr.getY(i);
-      const nz = normAttr.getZ(i);
-
       outlinePositions.push(
-        px + nx * outlineThickness,
-        py + ny * outlineThickness,
-        pz + nz * outlineThickness
+        posAttr.getX(i) + normAttr.getX(i) * outlineThickness,
+        posAttr.getY(i) + normAttr.getY(i) * outlineThickness,
+        posAttr.getZ(i) + normAttr.getZ(i) * outlineThickness
       );
     }
 
-    for (let i = 0; i < indices.length; i += 3) {
-      outlineIndices.push(indices[i], indices[i + 2], indices[i + 1]);
+    const outlineIndices = new Uint32Array(idxAttr.count);
+    for (let i = 0; i < idxAttr.count; i += 3) {
+      outlineIndices[i] = idxAttr.getX(i);
+      outlineIndices[i + 1] = idxAttr.getX(i + 2);
+      outlineIndices[i + 2] = idxAttr.getX(i + 1);
     }
 
     outlineGeometry = new THREE.BufferGeometry();
     outlineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(outlinePositions, 3));
-    outlineGeometry.setIndex(outlineIndices);
+    outlineGeometry.setIndex(new THREE.BufferAttribute(outlineIndices, 1));
   } else {
     outlineGeometry = new THREE.BufferGeometry();
   }

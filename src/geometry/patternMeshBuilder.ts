@@ -4,7 +4,6 @@ import { PatternPolyline3D, SurfacePatternResult } from "./surfacePatternEngine"
 
 export interface PatternPalette {
   parallel: number;
-  growth: number;
   iso: number;
   backFace: number;
   stockWire: number;
@@ -24,8 +23,7 @@ export function getPatternPalette(
   if (isWarmTerracotta && isLightStage) {
     return {
       parallel: 0x3b312d, // Warm architectural charcoal-umber ink
-      growth: 0x9b5b47,   // Muted mineral terracotta
-      iso: 0x7d6e67,      // Soft stone-taupe contour
+      iso: 0x9b5b47,      // Muted mineral terracotta contour
       backFace: 0xb78e7e, // Ethereal blush-terracotta submerged line
       stockWire: 0x7d6f69,
       pinRing: 0xa4624c,
@@ -35,8 +33,7 @@ export function getPatternPalette(
   if (isLightStage) {
     return {
       parallel: 0x0f172a, // Graphite architectural ink
-      growth: 0x0284c7,   // Optical cyan-sapphire
-      iso: 0x64748b,      // Precision platinum-slate
+      iso: 0x0284c7,      // Optical cyan-sapphire contour
       backFace: 0x38bdf8, // Faint submerged sky vector
       stockWire: 0x475569,
       pinRing: 0x0ea5e9,
@@ -46,8 +43,7 @@ export function getPatternPalette(
   if (isXray) {
     return {
       parallel: 0xf8fafc, // Hyper white radiograph line
-      growth: 0x7dd3fc,   // Ice-cyan bio-growth trace
-      iso: 0xcbd5e1,      // Silver iso contour
+      iso: 0x7dd3fc,      // Ice-cyan contour trace
       backFace: 0x38bdf8, // Submerged Sequence B
       stockWire: 0x94a3b8,
       pinRing: 0xf8fafc,
@@ -56,7 +52,6 @@ export function getPatternPalette(
   }
   return {
     parallel: 0x38bdf8, // Crisp cyan vector
-    growth: 0xf59e0b,   // Warm sculpted amber
     iso: 0xe2e8f0,      // Platinum silver contour
     backFace: 0x60a5fa,
     stockWire: 0x64748b,
@@ -253,7 +248,6 @@ export function createPatternVisualizationGroup(
 
   const byKind = {
     parallel: patternResult.polylines3D.filter((p) => p.kind === "parallel"),
-    differential_growth: patternResult.polylines3D.filter((p) => p.kind === "differential_growth"),
     contour_iso: patternResult.polylines3D.filter((p) => p.kind === "contour_iso"),
   };
 
@@ -264,9 +258,8 @@ export function createPatternVisualizationGroup(
     heightScale: number;
     opacity: number;
   }> = [
-    { key: "parallel", color: palette.parallel, widthScale: 0.65, heightScale: 0.48, opacity: 0.88 },
-    { key: "contour_iso", color: palette.iso, widthScale: 0.72, heightScale: 0.56, opacity: 0.84 },
-    { key: "differential_growth", color: palette.growth, widthScale: 1.08, heightScale: 0.82, opacity: 0.96 },
+    { key: "parallel", color: palette.parallel, widthScale: 0.72, heightScale: 0.54, opacity: 0.9 },
+    { key: "contour_iso", color: palette.iso, widthScale: 0.88, heightScale: 0.68, opacity: 0.92 },
   ];
 
   for (const spec of layerSpecs) {

@@ -31,8 +31,9 @@ export function createTopoMeshOverlayGroup(
   const maxY = bb ? bb.max.y : 10;
   const spanY = Math.max(2, maxY - minY);
 
-  // 1. Subtle structural quad-flow topology read (omits diagonal triangulation clutter when structured grid metadata exists)
+  // 1. Subtle structural quad-flow topology read (prefers exact Catmull-Clark pure-quad edges, including pole-free end caps)
   if (options.showQuadFlow) {
+    const quadEdges = geometry.userData?.quadEdges as Float32Array | undefined;
     const topoGrid = geometry.userData?.topoGrid as
       | { segmentsX: number; segmentsRadial: number }
       | undefined;
@@ -40,7 +41,10 @@ export function createTopoMeshOverlayGroup(
     const baseOpacity = options.isLightStage ? densityFade * 0.9 : densityFade * 1.1;
 
     let wfGeo: THREE.BufferGeometry;
-    if (
+    if (quadEdges && quadEdges.length >= 6) {
+      wfGeo = new THREE.BufferGeometry();
+      wfGeo.setAttribute("position", new THREE.BufferAttribute(quadEdges, 3));
+    } else if (
       topoGrid &&
       topoGrid.segmentsX > 0 &&
       topoGrid.segmentsRadial > 0 &&

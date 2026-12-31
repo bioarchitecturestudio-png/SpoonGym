@@ -205,7 +205,7 @@ export const ProceduralPdfModal: React.FC = () => {
                     <span>
                       {v.parameters.overallLength}×{v.parameters.bowlWidth}×{v.parameters.bowlDepth}mm
                     </span>
-                    <span className="text-cyan-400">{v.patternResult.stats.parallelCount}L · {v.patternResult.stats.growthNodeCount}N</span>
+                    <span className="text-cyan-400">{v.patternResult.stats.parallelCount}L · {v.patternResult.stats.isoCount}C</span>
                   </div>
 
                   <div className="flex gap-1.5 pt-1">

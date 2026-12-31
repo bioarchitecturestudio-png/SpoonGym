@@ -108,7 +108,7 @@ export const CNC_TOOL_PROFILES: Record<CncToolType, CncToolProfile> = {
     defaultFlutes: 2,
     chiploadMult: 0.62,
     isFinishingBall: true,
-    note: "High-detail differential growth & fine parallel relief carving.",
+    note: "High-detail contour iso & fine parallel line relief carving.",
   },
   upcut_spiral: {
     id: "upcut_spiral",

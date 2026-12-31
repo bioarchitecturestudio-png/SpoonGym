@@ -48,63 +48,105 @@ export const SystemPipelineWindow: React.FC = () => {
         </div>
       </div>
 
-      {/* Interactive Conceptual Pipeline Diagram */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {/* Node 1: Input & Presets */}
-        <div className="p-3.5 bg-slate-900/70 border border-slate-800 rounded-xl flex flex-col gap-2">
-          <div className="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center justify-between">
-            <span>1. PRESETS & GENERATOR</span>
-            <span className="text-slate-400 font-mono">2D / 2.5D</span>
-          </div>
-          <div className="text-xs sm:text-sm text-slate-200">
-            {language === "es" ? "Preajuste activo:" : "Active preset:"}{" "}
-            <span className="font-bold text-amber-300">{design.name}</span>
-          </div>
-          <button
-            onClick={() => store.setPresetModalOpen(true)}
-            className="mt-1 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/30 text-xs font-bold uppercase tracking-wider transition-colors text-left flex items-center justify-between"
+      {/* Interactive 6-Stage Pipeline Diagram */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {[
+          {
+            num: "01",
+            title: language === "es" ? "STOCK Y PRENSAS L" : "STOCK & L-CLAMPS",
+            meta: `${design.manufacturingMetadata.boundingBox.length}×${design.manufacturingMetadata.boundingBox.width}×${design.manufacturingMetadata.boundingBox.depth} mm`,
+            desc:
+              language === "es"
+                ? "Bloques regulares o secciones de rama con corteza y prensas de triplay 12/18 mm."
+                : "Rectangular blanks or cylindrical bark-branch sections with 12/18 mm plywood L-clamps.",
+            cta: language === "es" ? "Configurar Prensas" : "Open Clamps",
+            onClick: () => store.requestPipelineJump("stock"),
+            accent: "text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20",
+          },
+          {
+            num: "02",
+            title: language === "es" ? "VECTOR 2D (1:1)" : "VECTOR 2D (1:1)",
+            meta: `${design.topGeometry.points.length} top · ${design.frontGeometry.points.length} front pts`,
+            desc:
+              language === "es"
+                ? "Curvas Bézier superior y frontal sincronizadas directamente con la malla 3D."
+                : "Top & Front Bézier curves synchronized directly with the 3D sculpt volume.",
+            cta: language === "es" ? "Editar Vector 2D" : "Edit 2D Profile",
+            onClick: () => store.setViewMode("top"),
+            accent: "text-blue-300 border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20",
+          },
+          {
+            num: "03",
+            title: language === "es" ? "ESCULTURA 3D QUAD" : "3D QUAD SCULPT",
+            meta: `Seed #${design.parameters.surfacePattern?.seed ?? 4072} · ${(design.parameters.surfacePattern?.mode || "hybrid").replace("_", " ")}`,
+            desc:
+              language === "es"
+                ? "Subdivisión Catmull-Clark sin polos y texturas de líneas paralelas / iso-contorno."
+                : "Pole-free Catmull-Clark quad subdivision with parallel & contour-iso line textures.",
+            cta: language === "es" ? "Abrir Escultura 3D" : "Open 3D Sculpt",
+            onClick: () => store.requestPipelineJump("sculpt"),
+            accent: "text-cyan-300 border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20",
+          },
+          {
+            num: "04",
+            title: language === "es" ? "SIMULACIÓN Y OPT." : "SIM & OPTIMIZE",
+            meta: design.displaySettings.renderStyle.replace("wood_", "").toUpperCase(),
+            desc:
+              language === "es"
+                ? "Esfuerzo Euler-Bernoulli, ángulo de veta Hankinson y optimización de material."
+                : "Euler-Bernoulli stress FEA, Hankinson grain angle, and material optimization.",
+            cta: language === "es" ? "Ver Simulación" : "Run Simulation",
+            onClick: () => store.requestPipelineJump("sim"),
+            accent: "text-purple-300 border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20",
+          },
+          {
+            num: "05",
+            title: language === "es" ? "MACH3 CAM" : "MACH3 CAM",
+            meta: "Seq A/B · Screw Check",
+            desc:
+              language === "es"
+                ? "Trayectorias, chequeo de colisión con tornillos en rojo y comentarios en .tap."
+                : "Toolpaths, bright-red screw collision checks, and clearance warnings in .tap.",
+            cta: language === "es" ? "Abrir Mach3 Lab" : "Open Mach3 Lab",
+            onClick: () => store.requestPipelineJump("cam"),
+            accent: "text-emerald-300 border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20",
+          },
+          {
+            num: "06",
+            title: language === "es" ? "PAQUETE EXPORTACIÓN" : "EXPORT PACK",
+            meta: ".STL · 2 SVG · .TAP · PDF",
+            desc:
+              language === "es"
+                ? "Descarga .stl, los 2 diagramas SVG/DXF, G-code Seq A/B, PDF y .zip completo."
+                : "Export binary .stl, 2 SVG/DXF diagrams, Seq A/B G-code, PDF sheet & full .zip.",
+            cta: language === "es" ? "Abrir Exportación" : "Open Export Pack",
+            onClick: () => store.setExportModalOpen(true),
+            accent: "text-pink-300 border-pink-500/30 bg-pink-500/10 hover:bg-pink-500/20",
+          },
+        ].map((stage) => (
+          <div
+            key={stage.num}
+            className="p-3 bg-slate-900/70 border border-slate-800 rounded-xl flex flex-col justify-between gap-2"
           >
-            <span>{language === "es" ? "Cambiar Preajuste" : "Switch Preset"}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {/* Node 2: Parametric Engine & AI */}
-        <div className="p-3.5 bg-slate-900/70 border border-slate-800 rounded-xl flex flex-col gap-2">
-          <div className="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center justify-between">
-            <span>2. POINTS, PARAMS & AI</span>
-            <span className="text-slate-400 font-mono">DESIGN STATE</span>
+            <div className="space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider flex items-center justify-between text-slate-200">
+                <span>
+                  <span className="text-cyan-400 mr-1.5">{stage.num}</span>
+                  {stage.title}
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-400 font-mono">{stage.meta}</div>
+              <p className="text-[11px] text-slate-300 font-sans leading-snug">{stage.desc}</p>
+            </div>
+            <button
+              onClick={stage.onClick}
+              className={`mt-1 px-2.5 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center justify-between ${stage.accent}`}
+            >
+              <span>{stage.cta}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <div className="text-xs sm:text-sm text-slate-200">
-            {design.parameters.bowlLength}mm × {design.parameters.bowlWidth}mm •{" "}
-            {design.displaySettings.renderStyle.replace("wood_", "").toUpperCase()}
-          </div>
-          <button
-            onClick={() => store.setAiModalOpen(true)}
-            className="mt-1 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 border border-purple-500/30 text-xs font-bold uppercase tracking-wider transition-colors text-left flex items-center justify-between"
-          >
-            <span>{language === "es" ? "Asistente IA" : "AI Assistant"}</span>
-            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-          </button>
-        </div>
-
-        {/* Node 3: Design State & Formats */}
-        <div className="p-3.5 bg-slate-900/70 border border-slate-800 rounded-xl flex flex-col gap-2">
-          <div className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between">
-            <span>3. SVG, JSON & QUOTE</span>
-            <span className="text-slate-400 font-mono">QUANTITY</span>
-          </div>
-          <div className="text-xs sm:text-sm text-slate-200 truncate">
-            ID: <span className="font-bold text-slate-200 font-mono">{design.id}</span>
-          </div>
-          <button
-            onClick={() => store.setExportModalOpen(true)}
-            className="mt-1 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-500/30 text-xs font-bold uppercase tracking-wider transition-colors text-left flex items-center justify-between"
-          >
-            <span>{language === "es" ? "Descargar Paquete" : "Export Package"}</span>
-            <FileCode className="w-3.5 h-3.5 text-amber-400" />
-          </button>
-        </div>
+        ))}
       </div>
 
       {/* Facility Recommender & SAFKER Center */}

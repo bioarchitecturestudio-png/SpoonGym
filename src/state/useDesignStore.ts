@@ -301,8 +301,10 @@ interface DesignStoreState {
   setPatternPanelOpen: (open: boolean) => void;
   isPipelineHelperOpen: boolean;
   setPipelineHelperOpen: (open: boolean) => void;
+  pipelineJumpRequest: { target: "stock" | "sculpt" | "sim" | "cam"; nonce: number } | null;
+  requestPipelineJump: (target: "stock" | "sculpt" | "sim" | "cam") => void;
 
-  // Parametric Surface Patterns (Parallel Lines & Differential Growth)
+  // Parametric Surface Patterns (Parallel & Contour Iso Line Textures)
   updateSurfacePattern: (updates: Partial<SurfacePatternConfig>) => void;
   randomizePatternSeed: () => void;
 
@@ -403,7 +405,7 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
       parallelSpacingMm: 3.6,
       parallelAngleDeg: 16,
       parallelWaveAmpMm: 1.3,
-      growthIterations: 24,
+      isoRingCount: 7,
     },
   };
   const heroDesign: DesignState = {
@@ -432,16 +434,16 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
     surfacePattern: {
       ...getDefaultSurfacePattern(8821),
       enabled: true,
-      mode: "differential_growth",
+      mode: "contour_iso",
       zone: "full",
-      growthIterations: 30,
+      isoRingCount: 9,
     },
   };
   const altGeo = generateParametricUtensilGeometry(altParams);
   const altStats = computeDesignStats(altParams, "wood_cherry");
   const altDesign: DesignState = {
     ...JSON.parse(JSON.stringify(sculptedDesign)),
-    name: "Organic Growth Alt · #8821",
+    name: "Contour Iso Alt · #8821",
     version: 4,
     displaySettings: {
       ...sculptedDesign.displaySettings,
@@ -556,6 +558,15 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
     isPdfModalOpen: false,
     isPatternPanelOpen: false,
     isPipelineHelperOpen: true,
+    pipelineJumpRequest: null,
+    requestPipelineJump: (target: "stock" | "sculpt" | "sim" | "cam") => {
+      const prev = get().pipelineJumpRequest?.nonce ?? 0;
+      const curView = get().design.displaySettings.viewMode;
+      if (curView !== "2.5d") {
+        get().setViewMode("2.5d");
+      }
+      set({ pipelineJumpRequest: { target, nonce: prev + 1 } });
+    },
     isEmailPreviewOpen: false,
     lastSentEmail: null,
     aiPreview: null,
@@ -2208,12 +2219,10 @@ export const useDesignStore = create<DesignStoreState>((set, get) => {
       const modeLabel =
         nextPattern.mode === "parallel"
           ? "Parallel Lines"
-          : nextPattern.mode === "differential_growth"
-          ? "Diff Growth"
           : nextPattern.mode === "contour_iso"
-          ? "Topo Iso"
+          ? "Contour Iso"
           : nextPattern.mode === "hybrid"
-          ? "Hybrid Relief"
+          ? "Hybrid Lines"
           : "Pattern Off";
       recordActionNode(
         nextDesign,

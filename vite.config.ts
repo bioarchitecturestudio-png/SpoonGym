@@ -11,6 +11,29 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('/three/')) return 'vendor-three';
+            if (id.includes('/jspdf/') || id.includes('/html2canvas/') || id.includes('/dompurify/')) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('/recharts/') || id.includes('/d3-')) return 'vendor-charts';
+            if (id.includes('/jszip/') || id.includes('/qrcode/')) return 'vendor-export';
+            if (id.includes('/lucide-react/') || id.includes('/motion/') || id.includes('/framer-motion/')) {
+              return 'vendor-ui';
+            }
+            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/zustand/') || id.includes('/zod/')) {
+              return 'vendor-core';
+            }
+          },
+        },
+      },
+    },
     server: {
       allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

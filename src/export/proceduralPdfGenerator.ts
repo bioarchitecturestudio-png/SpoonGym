@@ -26,10 +26,10 @@ const VARIANT_ARCHETYPES: Array<{
   zone: SurfacePatternConfig["zone"];
 }> = [
   { label: "V1 · PARALLEL FLOW", subtitle: "Fine angled contour carving", mode: "parallel", zone: "full" },
-  { label: "V2 · BIO-GROWTH BOWL", subtitle: "Organic differential growth cavity", mode: "differential_growth", zone: "bowl" },
-  { label: "V3 · HYBRID RIDGE", subtitle: "Parallel ribs + growth relief", mode: "hybrid", zone: "full" },
+  { label: "V2 · TOPO ISO BOWL", subtitle: "Nested concentric bowl contour lines", mode: "contour_iso", zone: "bowl" },
+  { label: "V3 · HYBRID LINES", subtitle: "Parallel ribs + contour iso lines", mode: "hybrid", zone: "full" },
   { label: "V4 · WAVE CARVE", subtitle: "Modulated harmonic handle lines", mode: "parallel", zone: "handle" },
-  { label: "V5 · CORAL SPINE", subtitle: "Dense full-span differential growth", mode: "differential_growth", zone: "full" },
+  { label: "V5 · DENSE ISO SPINE", subtitle: "Full-span topographic line relief", mode: "contour_iso", zone: "full" },
   { label: "V6 · PRECISION CNC", subtitle: "Wide stepover hybrid sequence", mode: "hybrid", zone: "bowl" },
 ];
 
@@ -72,9 +72,7 @@ export function generateProceduralVariants(
       parallelAngleDeg: Math.round(-40 + rng() * 80),
       parallelWaveAmpMm: Number((0.4 + rng() * 2.6).toFixed(1)),
       parallelWaveFreq: Number((1.2 + rng() * 3.2).toFixed(1)),
-      growthIterations: Math.round(14 + rng() * 18),
-      growthDensity: Number((0.8 + rng() * 0.55).toFixed(2)),
-      growthRepulsionMm: Number((2.2 + rng() * 1.8).toFixed(1)),
+      isoRingCount: Math.round(4 + rng() * 8),
     };
 
     params.surfacePattern = patternConfig;
@@ -343,9 +341,9 @@ export function downloadProceduralSelectionPdf(
       ["ZONE", v.patternConfig.zone.toUpperCase()],
       ["LINE SPACING", `${v.patternConfig.parallelSpacingMm} mm`],
       ["LINE ANGLE", `${v.patternConfig.parallelAngleDeg} deg`],
-      ["GROWTH ITERS", `${v.patternConfig.growthIterations}`],
+      ["ISO RINGS", `${v.patternConfig.isoRingCount ?? 7}`],
       ["PARALLEL RUNS", `${v.patternResult.stats.parallelCount}`],
-      ["GROWTH NODES", `${v.patternResult.stats.growthNodeCount}`],
+      ["ISO PATHS", `${v.patternResult.stats.isoCount}`],
       ["TOTAL VECTOR", `${v.patternResult.stats.totalPathLengthMm} mm`],
       ["STOCK BLOCK", `${Math.round(v.patternResult.blockBounds.width)}x${Math.round(v.patternResult.blockBounds.height)}x${v.patternConfig.cncBlockThicknessMm}`],
       ["PIN DIA", `${v.patternConfig.cncPinDiameterMm} mm`],

@@ -87,7 +87,7 @@ export const SPOON_USE_CASES: Record<SpoonUseCaseId, SpoonUseCaseProfile> = {
       "Inspired by the Venetian mestolo forato and Alpine dairy stirrers, pairing outer structural tension rims with central pressure-relief perforations.",
     engineeringNote:
       "Neutral-axis elliptical slots drop mass and hydrodynamic drag while retaining outer rim fibers that carry peak flexural tension.",
-    preferredPattern: "differential_growth",
+    preferredPattern: "parallel",
     favorsHoles: true,
   },
   serving_ladle: {
@@ -118,8 +118,8 @@ export const SPOON_USE_CASES: Record<SpoonUseCaseId, SpoonUseCaseProfile> = {
     historicLineage:
       "Informed by Welsh lovespoons, Japanese kibori woodwork, and African ceremonial carving featuring openwork cutouts and rhythmic flute relief.",
     engineeringNote:
-      "Lower mechanical demand enables expressive neutral-axis filigree holes and organic differential-growth carving without risking fiber rupture.",
-    preferredPattern: "differential_growth",
+      "Lower mechanical demand enables expressive neutral-axis filigree holes and fine contour-iso line relief without risking fiber rupture.",
+    preferredPattern: "contour_iso",
     favorsHoles: true,
   },
 };
@@ -415,16 +415,15 @@ function buildOptimizedPattern(
     pattern: {
       ...base,
       enabled: true,
-      mode: "differential_growth",
+      mode: "hybrid",
       zone: useCase.id === "risotto_slotted" ? "handle" : "full",
-      growthDensity: 0.95,
-      growthIterations: 22,
+      isoRingCount: 7,
       carveDepthMm: 0.7,
       edgeInsetMm: 3.2,
       visualStyle: "engraved_ribbon",
     },
     summary:
-      "Shallow organic relief channels distribute micro-stress evenly along curved surfaces while adding tactile grip and visual craft.",
+      "Shallow parallel and contour-iso line grooves distribute micro-stress evenly along curved surfaces while adding tactile grip and visual craft.",
   };
 }
 

@@ -11,21 +11,20 @@ interface LanguageState {
   toggleLanguage: () => void;
 }
 
-export const useLanguage = create<LanguageState>((set, get) => ({
-  language: (() => {
+export const useLanguage = create<LanguageState>((set, get) => {
+  const initialLang: Language = (() => {
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem(STORAGE_KEY) as Language;
         if (saved === "en" || saved === "es") return saved;
-        // Check browser language
         if (navigator.language.startsWith("es")) return "es";
       } catch {}
     }
     return "en";
-  })(),
-  t: TRANSLATIONS[
-    typeof window !== "undefined" && localStorage.getItem(STORAGE_KEY) === "es" ? "es" : "en"
-  ],
+  })();
+  return {
+    language: initialLang,
+    t: TRANSLATIONS[initialLang],
   setLanguage: (lang: Language) => {
     try {
       localStorage.setItem(STORAGE_KEY, lang);
@@ -40,4 +39,5 @@ export const useLanguage = create<LanguageState>((set, get) => ({
     const next: Language = current === "en" ? "es" : "en";
     get().setLanguage(next);
   },
-}));
+  };
+});

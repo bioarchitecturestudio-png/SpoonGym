@@ -1,8 +1,8 @@
-# SpoonGym — Generative spoon generator
+# SpoonGym — Generative Spoon Generator & Mach3 CNC Studio
 ## Ecosistema de Diseño Bio-Arquitectónico: Modelo Open Source & Desarrollos Premium
 
-**Document Version:** 3.1.0-SPOONGYM  
-**Application:** **SpoonGym** (Generative spoon generator)  
+**Document Version:** 4.0.0-SPOONGYM  
+**Application:** **SpoonGym** (Generative spoon generator & Mach3 CNC Studio)  
 **Service Classification:** Computational Organic CAD/CAM, Open Source Utensil Engineering & Bespoke Studio Commissions  
 **Primary Admin/Contact:** `bioarchitecturestudio@gmail.com`  
 **License:** MIT License (Free & Open Source Core)  
@@ -11,126 +11,104 @@
 
 ### Table of Contents
 1. [Visión Estratégica & Filosofía del Ecosistema](#1-visión-estratégica--filosofía-del-ecosistema)
-2. [Service Design Management (SDM) Framework](#2-service-design-management-sdm-framework)
-   - 2.1 Frontstage: Experiencia de Usuario & Lienzo Abierto
-   - 2.2 Línea de Visibilidad: Cuestionario Interactivo de Contacto
-   - 2.3 Backstage: Pipeline de Geometría Computacional & Base de Datos
-   - 2.4 Procesos de Soporte: Red de Talleres de Ebanistería y CNC
-3. [Especificación Técnica de la Aplicación Open Source](#3-especificación-técnica-de-la-aplicación-open-source)
-   - 3.1 Motor Paramétrico & Herramientas de Concavidad Ovoide
-   - 3.2 Telemetría Ergonómica, Volumen (mL) & Análisis FEA
-   - 3.3 Exportaciones CAD/CAM Libres (STEP, IGES, OBJ, DXF, G-Code)
-4. [Modelo de Negocio: Desarrollos Premium a Medida](#4-modelo-de-negocio-desarrollos-premium-a-medida)
-   - 4.1 Colecciones Exclusivas de Vajilla & Cubiertos de Autor
-   - 4.2 Desarrollo de Software CAD & Algoritmos a Medida
-   - 4.3 Fabricación Digital Llave en Mano & Ebanistería de Precisión
-   - 4.4 Consultoría Bio-Arquitectónica & Biomimética
-   - 4.5 Cuestionario de Contacto & Código de Seguimiento (BIO-REQ-XXXXX)
-5. [Consola Administrativa & Gestión de Solicitudes](#5-consola-administrativa--gestión-de-solicitudes)
-6. [Hoja de Ruta para bioarchitecturestudio.com](#6-hoja-de-ruta-para-bioarchitecturestudiocom)
+2. [Pipeline Unificado 01–06](#2-pipeline-unificado-0106)
+3. [Service Design Management (SDM) Framework](#3-service-design-management-sdm-framework)
+4. [Especificación Técnica del Motor Actual](#4-especificación-técnica-del-motor-actual)
+5. [Modelo de Negocio: Desarrollos Premium a Medida](#5-modelo-de-negocio-desarrollos-premium-a-medida)
+6. [Consola Administrativa & Gestión de Solicitudes](#6-consola-administrativa--gestión-de-solicitudes)
+7. [Hoja de Ruta](#7-hoja-de-ruta)
 
 ---
 
 ## 1. Visión Estratégica & Filosofía del Ecosistema
 
-**SpoonGym** (*Generative spoon generator*) concibe el diseño como una simbiosis orgánica entre matemáticas de la naturaleza, computación biomimética y alta artesanía física.
+**SpoonGym** concibe el diseño como una simbiosis orgánica entre matemáticas computacionales, ingeniería estructural en madera y fabricación CNC real en taller.
 
 ### El Mandato de Código Abierto (Open Source)
-La aplicación **SpoonGym** es **100% libre, gratuita, local-first y de código abierto bajo licencia MIT**. No existen muros de pago (paywalls), ni suscripciones mensuales forzadas, ni claves API requeridas para desbloquear funciones de generación paramétrica, refinamiento TopoMesh, cálculo de curvatura, mapa de calor ergonómico, asesor local o desbaste CNC.
+La aplicación **SpoonGym** es **100% libre, gratuita, local-first y de código abierto bajo licencia MIT**. No existen muros de pago, suscripciones obligatorias ni claves API requeridas para utilizar el pipeline completo de sujeción de material, diseño 2D/3D, simulación estructural, validación Mach3 CAM y exportación industrial.
 
-### El Motor de Negocio: Desarrollos Premium
-El modelo económico del estudio radica en **Desarrollos a Medida y Servicios de Alto Nivel** para marcas, restaurantes con estrella Michelin, hoteles boutique, residencias de lujo y firmas de arquitectura:
-- **Colecciones de autor llave en mano** diseñadas desde cero con identidad exclusiva.
-- **Desarrollo de software y algoritmos geométricos propios** (motores paramétricos, plugins Rhino/Grasshopper, módulos de análisis biomecánico).
-- **Fabricación física de alta gama** con maderas nobles certificadas (nogal negro, arce duro, cerezo, roble blanco, teca), tolerancias mecánicas submilimétricas (ISO 2768-M) y aceites botánicos grado alimentario.
+### Convención de Idiomas
+- **Etiquetas técnicas, controles CAM y código G-code:** Inglés (`ENG`).
+- **Guías de taller, listas de verificación y hojas operativas:** Español de México (`ESP-MX`).
 
 ---
 
-## 2. Service Design Management (SDM) Framework
+## 2. Pipeline Unificado 01–06
+
+| Etapa | Módulo | Función Principal |
+| :---: | :--- | :--- |
+| **`01`** | **Stock y Prensas L** | Control de bloques rectangulares o secciones cilíndricas de **rama con corteza** (diámetros raíz, medio y punta + pasada `auto-skim`). Prensas de **triplay 12 mm / 18 mm** en forma de L en las 4 esquinas con coordenadas exactas de tornillos. |
+| **`02`** | **Vector 2D (1:1)** | Edición de curvas Bézier **Superior (Top)** y **Frontal (Front)**, cotas automáticas, perforaciones y grabado. Muestreadas a `32 pts/segmento` para coincidencia directa con `03 3D Sculpt`. |
+| **`03`** | **Escultura 3D Quad** | Malla cerrada basada siempre en **subdivisión quad Catmull-Clark sin polos** (`maxValence: 4`), planos divisores, filete/chaflán y **texturas únicamente de líneas** (`Parallel Lines`, `Contour Iso`, `Hybrid Lines`, `Off`). *(El patrón de crecimiento diferencial fue retirado para priorizar precisión CNC y claridad geométrica.)* |
+| **`04`** | **Simulación y Optimización** | Análisis Euler-Bernoulli, ángulo de veta Hankinson (`-45°..+45°`), deflexión elástica y optimización de masa/rigidez sobre 8 especies USDA *Wood Handbook*. |
+| **`05`** | **Mach3 CAM y Seguridad** | Cálculo de chipload, trayectorias de desbaste/acabado, detección de colisiones entre cuenco/trayectorias y zonas de tornillos de prensas L (resaltado en **rojo brillante** en 3D) y comentarios de advertencia directos en `.tap`. |
+| **`06`** | **Paquete de Exportación** | Descarga individual o `.zip` organizado por proceso (`01_Stock_And_Fixtures/`, `02_Vector_Diagrams/` con ambos diagramas SVG + DXF, `03_3D_Mesh_STL/` con `.stl` binario Z-up + `.obj` + `.3mf`, `04_GCode/` con Seq A y B `.tap`, `05_Documentation/` con PDF operativo + JSON + README). |
+
+---
+
+## 3. Service Design Management (SDM) Framework
 
 ```
 [ FRONTSTAGE: Experiencia de Usuario 100% Libre ]
-  • SpoonGym — Generative spoon generator (2D/3D WebGL local)
-  • TopoMesh Density & Refinement, Edge Fillet/Chamfer y CNC Tabs
-  • Mapa de Calor de Esfuerzos FEA y Cubicaje en mL
-  • Exportación libre a STEP, IGES, OBJ, DXF y G-Code
-  • Botón "✨ Solicitar Desarrollo Premium" en la barra superior
+  • Pipeline 01 Stock → 02 Vector → 03 Sculpt → 04 Sim → 05 CAM → 06 Export
+  • Sujeción real: ramas con corteza + prensas L en triplay 12/18 mm
+  • Malla Catmull-Clark quad sin polos sincronizada 1:1 con 2D Top/Front
+  • Texturas de líneas paralelas e iso-contorno (semilla determinística)
+  • Exportación libre: .STL, .OBJ, .3MF, 2 diagramas SVG/DXF, .TAP Mach3, PDF y .ZIP
 --------------------------------------------------------------------- [ Línea de Visibilidad ]
 [ CUESTIONARIO INTERACTIVO & CONTACTO ]
-  • Cuestionario estructurado por pasos (Alcance, Materiales, Escala, Presupuesto)
-  • Generación inmediata de folio oficial (ej. BIO-REQ-10492)
-  • Vinculación opcional del diseño activo en el lienzo
+  • Alcance, especies, escala, presupuesto y folio oficial (BIO-REQ-XXXXX)
 --------------------------------------------------------------------- [ Backstage ]
-[ BACKSTAGE: Procesos de Ingeniería & Nube ]
-  • Endpoint seguro POST /api/premium-requests
-  • Consola de operaciones administrativas (AdminOperationsModal)
-  • Evaluación geométrica y simulación de toolpaths CNC
-  • Canal de comunicación directa vía bioarchitecturestudio@gmail.com
---------------------------------------------------------------------- [ Soporte & Ejecución ]
-[ PROCESOS DE SOPORTE: Red de Talleres & Materiales ]
-  • Talleres de ebanistería y fresado CNC 5-ejes (México, Europa, Norteamérica)
-  • Cadena de suministro de maderas nobles con certificación FSC
-  • Acabados artesanales con aceites orgánicos grado alimentario
+[ BACKSTAGE: Ingeniería & Procesos ]
+  • Consola administrativa (AdminOperationsModal)
+  • Validación geométrica, simulación FEA/Hankinson y auditoría G-code
+  • Contacto directo: bioarchitecturestudio@gmail.com
+--------------------------------------------------------------------- [ Soporte ]
+[ RED DE TALLERES & FABRICACIÓN ]
+  • Ebanistería fina y fresado CNC 3/5-ejes con maderas certificadas FSC
 ```
 
 ---
 
-## 3. Especificación Técnica de la Aplicación Open Source
+## 4. Especificación Técnica del Motor Actual
 
-### 3.1 Motor Paramétrico y Concavidad Ovoide
-- **Curvatura Longitudinal (Vista Superior XY):** Curvas cúbicas Hermite y splines Bézier que definen el perfil perimetral, la transición del cuello y el pomo del mango.
-- **Concavidad Ovoide (Vista Frontal XZ):** Entidad volumétrica definida por:
-  $$\frac{(x - x_0)^2}{a^2 \cdot (1 + \kappa \cdot \frac{x - x_0}{a})^2} + \frac{(y - y_0)^2}{b^2} + \frac{(z - z_0)^2}{c^2} = 1$$
-  - Permite desplazar el baricentro del cuenco y ajustar la inclinación ($\theta$) según la cinemática de la muñeca del comensal.
+### 4.1 Geometría Quad Sin Polos (`src/geometry/quadSubdivEngine.ts`)
+- Control cage cerrado compuesto exclusivamente por cuadriláteros con tapas redondeadas libres de polos singulares (`openEdges: 0`, `nonManifoldEdges: 0`, `minValence: 3`, `maxValence: 4`, Euler `V - E + F = 2`).
+- Refinamiento mediante **Catmull-Clark quad subdivision** con compensación de cuerda (`1 / cos(π / baseR)`) para preservar fielmente el ancho del perfil 2D.
 
-### 3.2 Formatos de Exportación Desbloqueados para la Comunidad
-- **STEP / IGES B-Rep:** Para software industrial (Rhino, Fusion 360, SolidWorks, CATIA).
-- **AutoCAD DXF (R12/2000):** Para corte láser, fresadoras CNC de 2D/3D y pantógrafos.
-- **Malla OBJ de Alta Resolución:** Para renderizado 3D fotorrealista (Blender, Cinema4D, KeyShot).
-- **G-Code 3 & 4 Ejes:** Códigos de fresado directo con parámetros de avance y velocidad calculados por especie de madera.
+### 4.2 Sincronización 02 Vector 2D ↔ 03 3D Sculpt
+- `topGeometry` y `frontGeometry` comparten muestreo uniforme de `32 pts/segmento`.
+- Cambios en la vista **Frontal** (elevación de punta, profundidad del cuenco, cuello y espesor del mango) se propagan directamente al volumen 3D.
 
----
+### 4.3 Texturizado Exclusivo de Líneas (`src/geometry/surfacePatternEngine.ts`)
+- **Modos activos:** `parallel`, `contour_iso`, `hybrid` (líneas paralelas + contornos iso exteriores/medios) y `none`.
+- **Capas DXF R12 (6 capas):** `STOCK_BLOCK`, `REG_PINS`, `SEQ_A_CUT`, `SEQ_A_PARALLEL`, `SEQ_A_CONTOUR_ISO`, `SEQ_B_CUT`.
 
-## 4. Modelo de Negocio: Desarrollos Premium a Medida
-
-### 4.1 Líneas de Servicio Premium
-
-1. **Colección Exclusiva de Vajilla & Cubiertos de Autor:**
-   - Creación de piezas de servicio para alta gastronomía (restaurantes de autor, maridajes específicos).
-   - Grabado láser monográfico, series numeradas, estuches de madera noble con sellos de lacre.
-
-2. **Desarrollo de Software CAD y Algoritmos Paramétricos:**
-   - Adaptación de motores geométricos a flujos de trabajo corporativos.
-   - Scripts de Grasshopper y aplicaciones web dedicadas para marcas de diseño.
-
-3. **Fabricación Digital Llave en Mano:**
-   - Desbaste CNC adaptativo 5-ejes, pulido manual en múltiples pasos, curado al vacío con aceite orgánico de nuez.
-
-4. **Consultoría Bio-Arquitectónica:**
-   - Asesoramiento en morfologías celulares, biomimética estructural y eficiencia de material para arquitectura e interiores.
-
-### 4.2 Cuestionario de Solicitud de Servicio Premium
-
-Los clientes inician el proceso mediante el modal interactivo de 4 pasos:
-- **Paso 1: Tipo de Desarrollo & Alcance:** Selección de servicios requeridos.
-- **Paso 2: Especificaciones Materiales:** Maderas nobles (Nogal, Arce, Cerezo, Roble, Teca, Bambú), acabados biológicos y tolerancias.
-- **Paso 3: Escala, Plazos & Presupuesto:** Volúmenes (1-10 uds, 20-100 uds, 200-1000+ uds) y rangos presupuestarios ($1.5k a $20k+ USD).
-- **Paso 4: Datos de Contacto & Memoria:** Registro de cliente, opción de adjuntar diseño activo en pantalla y descripción de la memoria del proyecto.
-- **Confirmación:** Folio oficial `BIO-REQ-XXXXX` y compromiso de respuesta en 24-48 horas.
+### 4.4 Paquete de Exportación Completo (`06 Export`)
+- **3D Mesh:** `.stl` binario IEEE-754 (mm, Z-up), `.obj` y `.3mf`.
+- **2 Diagramas:** `01_design_drawings.svg` (plano acotado) y `02_double_sequence_cnc.svg` (doble secuencia Seq A/B + pines + líneas), más DXF R12 por capas.
+- **Códigos Mach3:** `seqA_mach3.tap` y `seqB_mach3.tap` con advertencias de holgura contra tornillos de prensas L.
+- **Documentación:** `mach3_shop_sheet.pdf` (tamaño Carta, ENG/ESP-MX), `design_state.json`, `metadata.json`, `fixture_metadata.json` y `README_MANUFACTURING.txt`.
 
 ---
 
-## 5. Consola Administrativa & Gestión de Solicitudes
+## 5. Modelo de Negocio: Desarrollos Premium a Medida
 
-La consola de administración (`AdminOperationsModal`) integra la pestaña **"Solicitudes Premium"**:
-- Visualización de todas las solicitudes enviadas con datos de contacto (email, teléfono, empresa, país).
-- Estado del proyecto: `PENDING_REVIEW`, `CONTACTED`, `PROPOSAL_SENT`, `IN_PROGRESS`, `COMPLETED`, `ARCHIVED`.
-- Botón de contacto directo por correo (`mailto:`) con asunto pre-configurado con el folio oficial.
+1. **Colecciones Exclusivas de Vajilla & Cubiertos de Autor** para alta gastronomía y hospitalidad.
+2. **Desarrollo de Software CAD y Algoritmos Paramétricos** (motores web, plugins Rhino/Grasshopper, post-procesadores CNC).
+3. **Fabricación Digital Llave en Mano** (CNC multi-eje, pulido manual y curado con aceites botánicos grado alimentario).
+4. **Consultoría Bio-Arquitectónica** en morfología estructural y optimización material.
 
 ---
 
-## 6. Hoja de Ruta para bioarchitecturestudio.com
+## 6. Consola Administrativa & Gestión de Solicitudes
 
-1. **Publicación del Repositorio Open Source:** Repositorio público bajo licencia MIT con documentación completa de la API y el motor geométrico.
-2. **Promoción del Ecosistema:** Posicionamiento de `bioarchitecturestudio.com` como referente en diseño computacional orgánico.
-3. **Atención de Consultorías Premium:** Gestión de solicitudes entrantes a través de `bioarchitecturestudio@gmail.com` y la consola administrativa.
+`AdminOperationsModal` centraliza el seguimiento de solicitudes (`PENDING_REVIEW`, `CONTACTED`, `PROPOSAL_SENT`, `IN_PROGRESS`, `COMPLETED`, `ARCHIVED`) con enlace directo a `bioarchitecturestudio@gmail.com`.
+
+---
+
+## 7. Hoja de Ruta
+
+1. Librerías comunitarias de especies de madera importables por JSON.
+2. Post-procesadores adicionales configurables por máquina (Mach3, GRBL, LinuxCNC, MASSO).
+3. Perfiles extendidos para ramas irregulares escaneadas y guías bilingües descargables por lote.
